@@ -13,8 +13,10 @@ import org.springframework.stereotype.Component;
  * path ({@code MessageDispatcher}) and the {@code SEND_MESSAGE} relay hand a {@link MessageReceived}
  * here instead of broadcasting it to the shared {@code messages} topic.
  *
- * <p>Routing only filters — the shard that receives a routed message runs the normal correlation, so
- * a wrong guess costs a query or a broadcast, never a lost message (decision 8). Layers, in order:
+ * <p><b>Experimental.</b> The shard that receives a routed message runs the normal correlation, and a message no
+ * shard is known to wait for is broadcast. But subscriptions are written after the step waits, asynchronously: with
+ * one shard already subscribed to a message and key, a step of another shard that has only just started waiting for
+ * them is not seen, and does not get the message a broadcast would have brought it. Layers, in order:
  * <ol>
  *   <li><b>Placement</b> — for a {@link MessageClassification#BUSINESS_KEY} name, the correlation key
  *       is a business key; the placement store says which shard owns it, and the message goes to that

@@ -29,7 +29,8 @@ import java.util.concurrent.TimeUnit;
  * <p><b>Fail-safe on read error.</b> A transient failure to read the file (a ConfigMap volume mid-swap,
  * a permissions blip) keeps the last known good list rather than reporting zero shards — draining the
  * whole fleet because a file was briefly unreadable would be the worst possible failure mode. The
- * registry only ever changes to a list it actually managed to read.
+ * registry only ever changes to a list it actually managed to read. A file that names no shard is taken the
+ * same way: it is what a half-written ConfigMap looks like, and no fleet has nowhere to start a process.
  *
  * <p>File format: shard ids separated by commas and/or newlines; blank lines and {@code #} comments
  * (whole-line or trailing) ignored. So both {@code s0,s1,s2} and one-id-per-line work.
@@ -43,6 +44,7 @@ public class FileShardRegistry implements ShardRegistry {
     private final Path file;
     private final long refreshMs;
     private volatile List<String> active = List.of();
+    private boolean saidEmpty;
     private ScheduledExecutorService refresher;
 
     public FileShardRegistry(@Value("${workflow.sharding.registry-file}") String path,
@@ -70,7 +72,7 @@ public class FileShardRegistry implements ShardRegistry {
         }
     }
 
-    /** Re-read the file; on any read error keep the last known good list. Package-visible for tests. */
+    /** Re-read the file; on any read error, or with no shard in it, keep the last known good list. Package-visible for tests. */
     void reload() {
         List<String> parsed;
         try {
@@ -80,6 +82,15 @@ public class FileShardRegistry implements ShardRegistry {
                     file, active.size(), e);
             return;
         }
+        if (parsed.isEmpty()) {
+            if (!saidEmpty) {
+                saidEmpty = true;
+                log.warn("Shard registry file {} names no shard; keeping the last known {} active shard(s)", file,
+                        active.size());
+            }
+            return;
+        }
+        saidEmpty = false;
         if (!parsed.equals(active)) {
             log.info("Shard registry changed: active shards = {}", parsed);
             active = parsed;

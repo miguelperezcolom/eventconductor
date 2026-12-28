@@ -80,6 +80,11 @@ public class MongoProcessIndexRepository implements ProcessIndexRepository {
     }
 
     @Override
+    public List<ProcessIndexRow> findAllByBusinessKey(String businessKey) {
+        return List.copyOf(find(Criteria.where("businessKey").is(businessKey)));
+    }
+
+    @Override
     public Optional<ProcessIndexRow> findByProcessId(String processId) {
         return Optional.ofNullable(mongo.findById(processId, Document.class, COLLECTION)).map(this::read);
     }

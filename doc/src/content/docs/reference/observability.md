@@ -153,7 +153,6 @@ A task waiting for an HTTP worker keeps its step `PENDING`, so `eventconductor.s
 | `eventconductor.messages.placement.lookup.failed` | counter | — | A placement lookup failed; the message fell through to the next layer |
 | `eventconductor.messages.subscription.lookup.failed` | counter | — | A subscription lookup failed; the message fell through to broadcast |
 | `eventconductor.messages.correlation.queries` | counter | — | Correlation queries run on this shard |
-| `eventconductor.messages.correlation.queries.skipped` | counter | — | Broadcast messages dropped without a query because no step on this shard could be waiting for them |
 
 #### Webhook gateway (`webhook-gateway`)
 

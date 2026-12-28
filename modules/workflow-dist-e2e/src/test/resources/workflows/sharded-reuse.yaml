@@ -1,0 +1,7 @@
+id: sharded-reuse
+name: sharded-reuse
+version: 1
+businessKeyPolicy: allowAfterFinished
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: end, type: END, name: End, preconditionStepId: start }

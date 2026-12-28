@@ -64,7 +64,8 @@ public final class UpdateOutcome {
             case REFUSED -> Status.REFUSED;
             case FAILED -> Status.FAILED;
             case IDEMPOTENCY_KEY_REUSED -> Status.KEY_REUSED;
-            case NO_SUCH_PROCESS, OVERLOADED, UNAVAILABLE -> throw new AssertionError(rejected.getMessage(), rejected);
+            case NO_SUCH_PROCESS, ON_ANOTHER_SHARD, OVERLOADED, UNAVAILABLE ->
+                    throw new AssertionError(rejected.getMessage(), rejected);
         };
         return new UpdateOutcome(status, null, rejected.getMessage(), null, process, false);
     }

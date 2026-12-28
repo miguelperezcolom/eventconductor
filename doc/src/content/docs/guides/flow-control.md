@@ -105,7 +105,7 @@ it. A start that cannot be read back (its encryption key is missing) or that
 the engine refuses (its workflow is gone, a caller who may no longer start it) is **set aside**: it no longer counts
 for the others of its key, the engine logs an error, and it is tried again every five minutes, back in its place. Not guaranteed: with `memory`
 persistence, a restart loses what was waiting; a singleton is judged against the *last process started through the policy* — a
-process started some other way for the same key is not counted; in a sharded fleet, keys are counted per shard
+process started some other way for the same key is not counted; in a sharded fleet, keys are counted [per shard](/guides/sharding/#what-is-counted-per-shard)
 database.
 
 Metric: `eventconductor.flow.starts{workflowDefinitionId, scope, outcome}` — `started`, `debounced`,

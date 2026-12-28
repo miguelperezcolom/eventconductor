@@ -507,4 +507,86 @@ class CronStartsTest {
         var state = new CronStarts.State(new HashMap<>(), new HashMap<>(), new HashMap<>());
         assertThat(CronStarts.unfinishedIn(processes, state, java.time.Duration.ofMinutes(5), Instant.now()).test("k")).isTrue();
     }
+
+    // --- overlap: skip in a sharded fleet: the process is not in this shard's database ---
+
+    private final io.mateu.workflow.application.out.ProcessIndexRepository index =
+            org.mockito.Mockito.mock(io.mateu.workflow.application.out.ProcessIndexRepository.class);
+    private final Map<String, String> placedKeys = new HashMap<>();
+
+    private void theIndexSays(String key, String status) {
+        var at = LocalDateTime.of(2026, 10, 14, 8, 0);
+        org.mockito.Mockito.when(index.findAllByBusinessKey(key)).thenReturn(List.of(
+                new io.mateu.workflow.application.readmodel.ProcessIndexRow("p", key, "Often", "often", 1, status, 0, at, at,
+                        null, at, "other")));
+    }
+
+    private void scanAShard(List<WorkflowDefinition> definitions, String instant) {
+        var placement = new io.mateu.workflow.application.out.ProcessPlacementRepository() {
+            @Override
+            public java.util.Optional<String> find(String key) {
+                return java.util.Optional.ofNullable(placedKeys.get(key));
+            }
+
+            @Override
+            public String claim(String key, String shard) {
+                return placedKeys.computeIfAbsent(key, k -> shard);
+            }
+        };
+        var fleet = new FleetRuns(index, new org.springframework.beans.factory.support.StaticListableBeanFactory(
+                Map.of("placement", placement)).getBeanProvider(io.mateu.workflow.application.out.ProcessPlacementRepository.class),
+                true, "this");
+        var state = new CronStarts.State(lastFireTimes, lastBusinessKeys, requestedAt);
+        var now = Instant.parse(instant);
+        CronStarts.fireDue(definitions, List.of(), java.util.Set.of(), fired::add, state,
+                CronStarts.unfinishedIn(org.mockito.Mockito.mock(io.mateu.workflow.application.out.ProcessRepository.class),
+                        state, java.time.Duration.ofMinutes(5), now, fleet), now);
+    }
+
+    @Test
+    void aProcessRunningOnAnotherShardHoldsTheScheduleHoweverLongItTakes() {
+        var defs = everyMinute(null, "skip");
+        scanAShard(defs, "2026-10-14T08:00:30Z");
+        scanAShard(defs, "2026-10-14T08:01:00Z");
+        theIndexSays("often-cron-often-2026-10-14T08:01:00Z", "RUNNING");
+        scanAShard(defs, "2026-10-14T09:00:00Z");
+        assertThat(fired).hasSize(1);
+
+        theIndexSays("often-cron-often-2026-10-14T08:01:00Z", "COMPLETED");
+        scanAShard(defs, "2026-10-14T09:01:00Z");
+        assertThat(fired).hasSize(2);
+    }
+
+    @Test
+    void anIndexThatCannotBeReadSkipsAndOneThatKnowsNothingDoesNotHoldForEver() {
+        var defs = everyMinute(null, "skip");
+        scanAShard(defs, "2026-10-14T08:00:30Z");
+        scanAShard(defs, "2026-10-14T08:01:00Z");
+        org.mockito.Mockito.when(index.findAllByBusinessKey("often-cron-often-2026-10-14T08:01:00Z"))
+                .thenThrow(new IllegalStateException("down"));
+        scanAShard(defs, "2026-10-14T09:00:00Z");
+        assertThat(fired).hasSize(1);
+        org.mockito.Mockito.doReturn(List.of()).when(index).findAllByBusinessKey("often-cron-often-2026-10-14T08:01:00Z");
+        scanAShard(defs, "2026-10-14T09:01:00Z");
+        assertThat(fired).hasSize(2);
+    }
+
+    /** Each shard keeps its own account of a schedule: one that skipped waits for the process another one started. */
+    @Test
+    void anOccurrenceSkippedHereAndStartedByAnotherShardIsWaitedFor() {
+        var defs = everyMinute(null, "skip");
+        scanAShard(defs, "2026-10-14T08:00:30Z");
+        scanAShard(defs, "2026-10-14T08:01:00Z");
+        scanAShard(defs, "2026-10-14T08:02:00Z");
+        // Ended just after, so the other shard, later at the same occurrence, started the next one.
+        theIndexSays("often-cron-often-2026-10-14T08:01:00Z", "COMPLETED");
+        placedKeys.put("often-cron-often-2026-10-14T08:02:00Z", "other");
+
+        scanAShard(defs, "2026-10-14T08:03:00Z");
+        assertThat(fired).hasSize(1);
+
+        theIndexSays("often-cron-often-2026-10-14T08:02:00Z", "COMPLETED");
+        scanAShard(defs, "2026-10-14T08:04:00Z");
+        assertThat(fired).hasSize(2);
+    }
 }

@@ -63,7 +63,9 @@ import java.util.function.Consumer;
  * <p>With {@code overlap: skip}, an occurrence is skipped (and counts as fired) while the process the
  * schedule started last has not finished. A process asked for and not there yet — with Kafka it is created
  * asynchronously — has not finished either, for {@code workflow.flow-control.creation-grace}: after that its
- * creation is taken for lost. A scan starts one occurrence at most.
+ * creation is taken for lost. A scan starts one occurrence at most. In a sharded fleet every shard scans the same
+ * schedules and the process may be on any of them: {@link FleetRuns} says whether it has finished, and whether
+ * another shard started the occurrence this one skipped.
  */
 @Slf4j
 class CronStarts {
@@ -75,19 +77,86 @@ class CronStarts {
             io.mateu.workflow.domain.aggregates.ProcessStatus.PAUSED,
             io.mateu.workflow.domain.aggregates.ProcessStatus.ERROR);
 
+    /** Whether the process with a business key has not finished, for {@code overlap: skip}. */
+    @FunctionalInterface
+    interface Running {
+
+        boolean test(String businessKey);
+
+        /** Whether another shard started the process with this key, which this one did not, and it has not finished. */
+        default boolean onAnotherShard(String businessKey) {
+            return false;
+        }
+    }
+
+    /** {@link #unfinishedIn(io.mateu.workflow.application.out.ProcessRepository, State, java.time.Duration, Instant, FleetRuns)}, not sharded. */
+    static Running unfinishedIn(
+            io.mateu.workflow.application.out.ProcessRepository processes, State state,
+            java.time.Duration creationGrace, Instant now) {
+        return unfinishedIn(processes, state, creationGrace, now, null);
+    }
+
     /**
      * Whether the process with a business key has not finished — none found: it is still to be created, until
      * {@code creationGrace} after it was asked for.
+     *
+     * @param fleet the other shards; null when there are none
      */
-    static java.util.function.Predicate<String> unfinishedIn(
+    static Running unfinishedIn(
             io.mateu.workflow.application.out.ProcessRepository processes, State state,
-            java.time.Duration creationGrace, Instant now) {
-        return businessKey -> processes != null && statusOf(businessKey, processes)
-                .map(UNFINISHED::contains)
-                .orElseGet(() -> {
-                    var requestedAt = state.requestedAt().get(businessKey);
-                    return requestedAt != null && now.isBefore(requestedAt.plus(creationGrace));
-                });
+            java.time.Duration creationGrace, Instant now, FleetRuns fleet) {
+        return new Running() {
+            @Override
+            public boolean test(String businessKey) {
+                if (processes == null) {
+                    return false;
+                }
+                var here = statusOf(businessKey, processes);
+                if (here.isPresent()) {
+                    return UNFINISHED.contains(here.get());
+                }
+                switch (fleet == null ? FleetRuns.Run.NOT_KNOWN : fleet.of(businessKey)) {
+                    case UNFINISHED -> {
+                        return true;
+                    }
+                    case FINISHED -> {
+                        return false;
+                    }
+                    case UNREADABLE -> {
+                        log.warn("Whether process '{}' has finished cannot be told: it is not on this shard and the"
+                                + " process index cannot be read. Taken as running (overlap: skip)", businessKey);
+                        return true;
+                    }
+                    case NOT_KNOWN -> {
+                    }
+                }
+                var requestedAt = state.requestedAt().get(businessKey);
+                var awaited = requestedAt != null && now.isBefore(requestedAt.plus(creationGrace));
+                if (!awaited && fleet != null && fleet.sharded()) {
+                    log.warn("Process '{}' is neither on this shard nor in the process index {} after it was asked for:"
+                            + " taken as finished (overlap: skip). Without workflow.projection.enabled the index knows"
+                            + " no process of another shard", businessKey, creationGrace);
+                }
+                return awaited;
+            }
+
+            @Override
+            public boolean onAnotherShard(String businessKey) {
+                if (fleet == null || !fleet.sharded()) {
+                    return false;
+                }
+                var here = processes == null ? java.util.Optional.<io.mateu.workflow.domain.aggregates.ProcessStatus>empty()
+                        : statusOf(businessKey, processes);
+                if (here.isPresent()) {
+                    return UNFINISHED.contains(here.get());     // another shard started it, and it was placed here
+                }
+                return switch (fleet.of(businessKey)) {
+                    case UNFINISHED -> true;
+                    case NOT_KNOWN -> fleet.askedFor(businessKey);
+                    case FINISHED, UNREADABLE -> false;
+                };
+            }
+        };
     }
 
     /** Of the run holding the key, also when its values cannot be opened: the other schedules go on regardless. */
@@ -186,7 +255,7 @@ class CronStarts {
                         SchedulePauseRepository schedulePauseRepository,
                         Consumer<ProcessCreationRequested> sink,
                         State state,
-                        java.util.function.Predicate<String> running,
+                        Running running,
                         Instant now) {
         fireDue(workflowDefinitionRepository.findAll(),
                 cronScheduleRepository == null ? List.of() : cronScheduleRepository.findAll(),
@@ -205,7 +274,7 @@ class CronStarts {
                         Set<String> pausedIds,
                         Consumer<ProcessCreationRequested> sink,
                         State state,
-                        java.util.function.Predicate<String> running,
+                        Running running,
                         Instant now) {
         var seen = new HashSet<String>();
         for (var start : scheduledStarts(definitions, fileSchedules, pausedIds)) {
@@ -243,10 +312,11 @@ class CronStarts {
     }
 
     private static void fire(ScheduledStart start, Consumer<ProcessCreationRequested> sink, State state,
-                             java.util.function.Predicate<String> running, Instant now) {
+                             Running running, Instant now) {
         var lastFireTimes = state.lastFireTimes();
         var nowZoned = now.atZone(start.zone());
         var last = lastFireTimes.computeIfAbsent(start.trackingKey(), key -> nowZoned);
+        var fired = last;
         var policy = start.schedule().schedule().misfirePolicy();
         var onTimeFrom = now.minus(start.schedule().schedule().grace());
         ZonedDateTime missed = null;    // the latest occurrence missed, for fireOnce
@@ -281,14 +351,14 @@ class CronStarts {
                 break;
             }
             missed = null;  // an on-time occurrence makes up for the missed ones
-            start(start, occurrence, sink, state, running, now);
+            start(start, occurrence, last, sink, state, running, now);
             started++;
             last = occurrence;
         }
         if (missed != null) {
             log.info("Schedule {} of workflow definition '{}' missed occurrences up to {}: starting the latest once"
                     + " (misfire: fireOnce)", start.schedule().id(), start.definitionId(), missed);
-            start(start, missed, sink, state, running, now);
+            start(start, missed, fired, sink, state, running, now);
         }
         lastFireTimes.put(start.trackingKey(), last);
     }
@@ -332,8 +402,10 @@ class CronStarts {
         return occurrence.isPresent() && occurrence.get().toInstant().isBefore(bound);
     }
 
-    private static void start(ScheduledStart start, ZonedDateTime occurrence, Consumer<ProcessCreationRequested> sink,
-                              State state, java.util.function.Predicate<String> running, Instant now) {
+    /** @param last the occurrence before this one that fired, skipped or not */
+    private static void start(ScheduledStart start, ZonedDateTime occurrence, ZonedDateTime last,
+                              Consumer<ProcessCreationRequested> sink,
+                              State state, Running running, Instant now) {
         var businessKey = start.businessKey(occurrence);
         if (start.schedule().schedule().skipsWhileRunning()) {
             var previous = state.lastBusinessKeys().get(start.trackingKey());
@@ -342,6 +414,17 @@ class CronStarts {
                 log.info("Cron start for workflow definition '{}' (schedule {}, occurrence {}) skipped: process {}"
                         + " it started last has not finished (overlap: skip)",
                         start.definitionId(), start.schedule().id(), occurrence, previous);
+                return;
+            }
+            // The last occurrence, skipped here, may have started a process from another shard, which saw the one
+            // before it finished in between: that is the process to wait for, from now on.
+            var skipped = start.businessKey(last);
+            if (!skipped.equals(previous) && running.onAnotherShard(skipped)) {
+                log.info("Cron start for workflow definition '{}' (schedule {}, occurrence {}) skipped: process {},"
+                        + " which another shard started, has not finished (overlap: skip)",
+                        start.definitionId(), start.schedule().id(), occurrence, skipped);
+                state.lastBusinessKeys().put(start.trackingKey(), skipped);
+                state.requestedAt().put(skipped, now);
                 return;
             }
         }

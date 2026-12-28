@@ -114,8 +114,12 @@ public class ShardBackfill {
                     "INSERT INTO process_placement (business_key, shard_id, claimed_at) VALUES (?,?,?)")) {
                 bindPlacement(statement, businessKey, shardId);
                 statement.executeUpdate();
-            } catch (SQLException alreadyPlaced) {
-                // An existing claim always wins — it is the authority this table exists to be.
+            } catch (SQLException e) {
+                // SQLSTATE class 23, a duplicate key: an existing claim always wins — it is the authority this
+                // table exists to be. Anything else is a claim that was not written.
+                if (e.getSQLState() == null || !e.getSQLState().startsWith("23")) {
+                    throw e;
+                }
             }
         }
     }

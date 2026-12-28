@@ -20,8 +20,16 @@ class ReservedBusinessKeysTest {
     }
 
     @Test
+    void aCallerMayNotUseAKeyTheFleetNotesAnEventUnder() {
+        for (var key : new String[]{"ec:event-receipt:0a1b", "ec:event-receipt:", "EC:Event-Receipt:0a1b"}) {
+            assertThatThrownBy(() -> ReservedBusinessKeys.refuseReserved(key)).as(key)
+                    .isInstanceOf(InputRejectedException.class).hasMessageContaining("ec:event-receipt:");
+        }
+    }
+
+    @Test
     void anyOtherKeyAndNoKeyPass() {
-        for (var key : new String[]{null, "", "order-1", "parent", "my-parent:1", "parents:1", " parent:x"}) {
+        for (var key : new String[]{null, "", "order-1", "parent", "my-parent:1", "parents:1", " parent:x", "ec:order-1", "ec:event-1"}) {
             assertThat(ReservedBusinessKeys.isReserved(key)).as(String.valueOf(key)).isFalse();
             assertThatCode(() -> ReservedBusinessKeys.refuseReserved(key)).doesNotThrowAnyException();
         }

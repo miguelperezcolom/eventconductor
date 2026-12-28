@@ -5,17 +5,82 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Upgrade notes
+
+- **Sharded fleets: run the projector's backfill once every node is upgraded** if processes were started through
+  the API, the console or an update-with-start. Up to 2.61.0 those starts did not place their business key, so
+  a later start with the same key can still go to another shard until the backfill records it.
+- **Sharded fleets: retire shards when every node is upgraded**, and in the order the sharding guide gives.
+  Nodes of 2.61.0 do not move keys, and do not note when a key was last asked for.
+- **Sharded fleets: with a business key, the API, the console and an update-with-start now need the placement
+  database.** While it does not answer, those starts fail and create nothing (the API answers `500`). They used to start
+  anyway, and could start a second process. Starts without a business key do not need it.
+- **`workflow.sharding.message-routing.filter.enabled` has no effect any more.** Remove it: the engine warns at startup
+  while it is there. The metric `eventconductor.messages.correlation.queries.skipped` is gone with it.
+
+### Added
+
+- **`workflow.sharding.retired-shards`**: the shards you have taken down for good. A business key only leaves a shard
+  that is in this list. Being out of the registry is not enough: a shard that is being drained still runs what it has.
+
+### Changed
+
+- **Sharding: the placement table also notes the events used by triggers whose key can be used again**, one row for each
+  event. They are purged with the receipts, after `workflow.events.receipts.retention`.
+- **Sharded message routing (`workflow.sharding.message-routing.enabled`) is marked experimental.** There is a case in
+  which a message misses a step that the broadcast reaches. The reliability guide describes it.
+- **Sharding: a start whose business key is on another shard answers `202`** with the shard, and with the process
+  when the index knows it. It does not promise a process: the shard that has the key decides. An update-with-start is refused with `409` and `ON_ANOTHER_SHARD`.
+- **Sharding: a command for a process that is not on this shard, and that the process index does not know, is
+  refused.** It was accepted and ended in this shard's dead-letter topic. It can happen just after a process is
+  created: try again in a moment.
+- **The engine warns when a definition with a `LOCK` step or a `processLock` is imported in a sharded fleet**, and at
+  startup. A lock excludes only the processes of its own shard. The guides say so now.
+
+### Removed
+
+- **The in-memory filter of waiting messages.** With several pods in a shard it discarded messages a step was
+  waiting for, because each pod only knew the waits it had recorded itself.
+
+### Fixed
+
+- **Sharding: one business key could have two processes, on two shards**, when one was started through the API, the
+  console or an update-with-start. Those starts now place the key in the fleet's placement store, as events and
+  schedules do.
+- **Sharding: a file of active shards that was empty for a moment sent starts to the wrong shard.** The last list is
+  kept, with a warning, and a key already placed goes to its shard whatever the list says.
+- **Placement on MariaDB and Oracle: a claim that could not be written was taken as made.** A database that takes no
+  writes gave the same key to two shards. The start now fails, and can be tried again. The backfill had the same
+  fault.
+- **The placement, index and subscription stores guessed the wrong database when it was down at startup**, until
+  the next restart.
+- **Sharding: a key placed on a shard that has been retired stopped every later start with it.** When the
+  definition lets the key be used again, the shard is declared retired, and the index confirms that what it started has
+  ended, the key moves to an active shard. In any other case it stays, with a warning.
+- **Sharding: `overlap: skip` started a second process** while the last one was still running on another shard. It
+  still can when the process index is late for two occurrences, and when a shard is added while a process is running.
+  The sharding guide says how to avoid it.
+- **Sharding: a failed step could not be retried from another shard.** It answered that the process had no such step.
+- **Sharding: an event delivered again through another shard started a second process**, if the definition lets
+  its key be used again.
+
 ## [2.61.0] - 2026-12-28
 
 ### Upgrade notes
 
 - **Kafka mode: give the rules worker the engine's `workflow.encryption.*`** if any of its rules reads a sensitive variable. Without the key, that rule fails its step and says which key is missing. A rule that reads none works as before.
 - **Kafka mode, node by node, with signed messages (`workflow.security.inbound: enforce`) and namespaces or flow authorization on: retry child processes once every node is upgraded.** A node of 2.60.0 does not know the `caller` that a retry, a restart, a step retried or completed by hand and a retry from a step bring for a child process. It takes the signature for a wrong one, and the command goes to `dead-letter` although the request was answered `202`. With sharding, the same goes for any process of another shard. If it happens, ask again after the upgrade. No other command changes.
+- **MongoDB with an encryption key, while engines of 2.60.0 and 2.61.0 run together: complete tasks only on 2.61.0.** A node of 2.60.0 opens the form of a task that 2.61.0 created with its fields empty and its checkboxes off, and submitting it sends those values to the process: a `true` that nobody touched becomes `false`. Send people to the upgraded nodes, or let them in when every node is upgraded. The other databases are not affected.
+- **Before going back to 2.60.0**, besides the `WaitingForKey` events under *Changed*, see that these two are at zero:
+  - *Failed processes that wait for a lock to undo what they did.* 2.60.0 gives them the lock and does nothing with it, so they stop there with everything queued behind them, and no error says so: `select count(*) from process_lock_waiter w join process_entity p on p.id = w.process_id where p.status = 'ERROR'`. On MongoDB the queue is `ec_lock_waiter`. If you have already gone back and some are stopped, upgrade again: they go on by themselves once their lock's lease is over (15 minutes by default).
+  - *On MongoDB with an encryption key, open tasks that 2.61.0 created.* Complete them first, for the reason above.
 
 ### Security
 
 - **Kafka mode: a rule read the encrypted text of a sensitive variable, not its value.** `income > 1000` was decided on `ec:enc:v1:…`, so it could approve what it should refuse. **Review the decisions of rules that read sensitive variables in Kafka mode.** The rules worker now opens them with the engine's keys: give it the same `workflow.encryption.*`. What a rule returns under the name of a variable that came encrypted, or that is listed in `eventconductor.worker.encryption.sensitive-variables`, goes back encrypted. Embedded mode was not affected.
-- **What people answer in a form was stored in clear** in `form_execution_entity.values`, with an encryption key configured, and on MongoDB the variables of the task too (`ec_form_execution`). Both are now encrypted when the forms engine has a key. **What is already stored is not rewritten**: it stays in clear until its task changes. Forms engines of 2.60.0 show the encrypted text of what the new version stores, while both run or if you go back.
+- **What people answer in a form was stored in clear** in `form_execution_entity.values`, with an encryption key configured, and on MongoDB the variables of the task too (`ec_form_execution`). Both are now encrypted when the forms engine has a key. **What is already stored is not rewritten**: it stays in clear until its task changes. Forms engines of 2.60.0 do not open what the new version stores, while both run or if you go back: they show the answers as encrypted text and, on MongoDB, the fields of an open task empty. See *Upgrade notes*.
 - **Before you remove an old encryption key, look for it in the answers too**: `form_execution_entity.variables` and `values`, or `ec_form_execution` on MongoDB. Tasks are not purged, so keep the key for as long as you keep them.
 - **The process log showed the results of a rule**, also the ones the definition declares sensitive. The line now names the outputs without their values. Lines already written keep them.
 - **The MCP tool `evaluateRule` wrote the facts it was given in the application's log.** It writes the rule only. A rule that fails is logged with the place and the type of the failure, without values.

@@ -82,4 +82,15 @@ class MongoProcessIndexRepositoryTest {
         assertThat(index.deleteByProcessIds(List.of("p1", "p9"))).isEqualTo(1);
         assertThat(index.findByProcessId("p1")).isEmpty();
     }
+
+    /** A key that may be used again has several processes, and all of them count. */
+    @Test
+    void everyProcessThatHadAKeyIsFound() {
+        index.upsert(new ProcessIndexRow("r1", "again", "Other", "wf", 1, "RUNNING", 0, null, null, null, null, null, null));
+        index.upsert(new ProcessIndexRow("r2", "again", "Other", "wf", 1, "RUNNING", 0, null, null, null, null, null, null));
+        index.upsert(new ProcessIndexRow("r3", "other", "Other", "wf", 1, "RUNNING", 0, null, null, null, null, null, null));
+        assertThat(index.findAllByBusinessKey("again")).extracting(ProcessIndexRow::processId)
+                .containsExactlyInAnyOrder("r1", "r2");
+        assertThat(index.findAllByBusinessKey("never")).isEmpty();
+    }
 }

@@ -56,6 +56,10 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
      */
     private io.mateu.workflow.application.services.CronScheduleImporter cronScheduleImporter;
 
+    /** What to say of a definition in a sharded fleet; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.ShardingNotices shardingNotices;
+
     /** Imports the {@code events.yaml} files found beside the definitions; null as for the cron importer. */
     private io.mateu.workflow.application.services.EventTriggerImporter eventTriggerImporter;
 
@@ -340,6 +344,9 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
         // Validation is delegated to WorkflowDefinitionValidator (called inside repository.save()).
         // Any violation will throw WorkflowDefinitionValidationException, caught by the caller.
         workflowDefinitionRepository.save(definition);
+        if (shardingNotices != null) {
+            shardingNotices.imported(definition);
+        }
         return workflowDefinitionRepository.findById(definition.id()).orElse(definition);
     }
 

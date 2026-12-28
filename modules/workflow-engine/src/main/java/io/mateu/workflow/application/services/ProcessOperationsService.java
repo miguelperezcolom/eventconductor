@@ -232,13 +232,109 @@ public class ProcessOperationsService {
 
     // ── Start ────────────────────────────────────────────────────────────────────────────────────
 
-    /** The outcome of a start: the process, and whether this call created it or found it already there. */
+    /**
+     * The outcome of a start: the process, and whether this call created it or found it already there.
+     *
+     * @param elsewhere the business key is on another shard and the start was sent there: no process, not created
+     *                  here; null otherwise
+     */
     public record StartOutcome(Process process, boolean created,
-                               io.mateu.workflow.application.flowcontrol.FlowControlService.Decision flowControl) {
+                               io.mateu.workflow.application.flowcontrol.FlowControlService.Decision flowControl,
+                               Elsewhere elsewhere) {
+
+        public StartOutcome(Process process, boolean created,
+                            io.mateu.workflow.application.flowcontrol.FlowControlService.Decision flowControl) {
+            this(process, created, flowControl, null);
+        }
 
         public StartOutcome(Process process, boolean created) {
             this(process, created, null);
         }
+    }
+
+    /**
+     * A start sent to the shard its business key is on, which creates the process or keeps the one it has.
+     *
+     * @param processId     the process with the key the fleet's index knows of; null when it knows none
+     * @param processStatus its status, as the index has it
+     */
+    public record Elsewhere(String shard, String businessKey, String processId, String processStatus) {
+
+        /** What to tell who asked: never that a process was created. */
+        public String detail() {
+            return "Business key '" + businessKey + "' is on shard '" + shard + "': the start was sent there and nothing"
+                    + " was created here."
+                    + (processId == null ? "" : " Process " + processId + " has it (" + processStatus + ").");
+        }
+    }
+
+    /** Which shard a business key is on; absent in hand-built instances (tests): this one. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    BusinessKeyPlacement placement;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<IngressRouter> ingressRouter;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    VariableProtection variableProtection;
+
+    /**
+     * Places the key of a start and, when it is on another shard, sends the start there. For the door that creates the
+     * process itself (the console); {@link #start} does it too.
+     *
+     * @return null when the process is to be created here
+     * @throws BusinessKeyTakenException        the fleet's index knows a process of another definition with the key
+     * @throws FlowAuthorizationDeniedException the caller may not start the definition
+     */
+    public Elsewhere sendElsewhere(String definitionId, String businessKey, List<Variable> variables,
+                                   AuthorizationContext caller, TraceContext traceContext) {
+        var definition = workflowDefinitionRepository.findById(definitionId).orElse(null);
+        if (definition == null || !definition.status().accceptsNewInstances()) {
+            return null;    // the creation says so
+        }
+        var elsewhere = elsewhere(definition, businessKey, variables, caller);
+        if (elsewhere != null) {
+            send(elsewhere, definitionId, businessKey, variables, caller, traceContext);
+        }
+        return elsewhere;
+    }
+
+    private Elsewhere elsewhere(io.mateu.workflow.domain.aggregates.WorkflowDefinition definition, String key,
+                                List<Variable> variables, AuthorizationContext caller) {
+        if (placement == null || !placement.enabled() || key == null || key.isBlank()) {
+            return null;
+        }
+        // Before the key is placed: a start that would be refused places nothing, and is refused to who asks.
+        access().namespaces().refuseIfHidden(definition.id(), caller, "start workflow '" + definition.id() + "'");
+        if (flowAuthorizationEnabled) {
+            CreateProcessUseCase.refuseIfCallerMayNotStart(definition, caller, key);
+        }
+        if (variableProtection != null) {
+            variableProtection.refuseUnreadable(variables == null ? List.of() : variables);
+        }
+        var shard = placement.elsewhere(definition.id(), key);
+        if (shard == null) {
+            return null;
+        }
+        var known = placement.known(key);
+        if (known != null && known.workflowDefinitionId() != null && !definition.id().equals(known.workflowDefinitionId())) {
+            throw new BusinessKeyTakenException(key,
+                    access().permits(known.workflowDefinitionId(), caller) ? known.workflowDefinitionId() : null);
+        }
+        return new Elsewhere(shard, key, known == null ? null : known.processId(), known == null ? null : known.status());
+    }
+
+    private void send(Elsewhere elsewhere, String definitionId, String key, List<Variable> variables,
+                      AuthorizationContext caller, TraceContext traceContext) {
+        // One that would be read back as the engine itself, and is not, is left out.
+        var carried = caller != null && !AuthorizationContext.isSystem(caller) && AuthorizationContext.SYSTEM.equals(caller)
+                ? null : caller;
+        ingressRouter.getObject().send(new io.mateu.workflow.dtos.events.integration.ProcessCreationRequested(definitionId,
+                key, (variables == null ? List.<Variable>of() : variables).stream()
+                .map(v -> new io.mateu.workflow.dtos.Variable(v.name(), v.value())).toList(), null, carried, traceContext),
+                elsewhere.shard());
+        log.info("Start of workflow '{}' with business key '{}' sent to shard '{}', which has the key", definitionId, key,
+                elsewhere.shard());
     }
 
     /** A start the definition's {@code startPolicy} dropped (over a throttle): the caller may try again at {@link #retryAt()}. */
@@ -305,12 +401,17 @@ public class ProcessOperationsService {
             throw new NotAcceptingInstancesException(definitionId, definition.status().name());
         }
 
+        var elsewhere = elsewhere(definition, key, variables, caller);
         var processId = UUID.randomUUID().toString();
         var policy = definition.startPolicy();
         var flow = flowControl == null ? null : flowControl.getIfAvailable();
         try {
             if (policy != null && flow != null) {
-                return startUnderPolicy(flow, definition, processId, key, variables, caller, traceContext);
+                return startUnderPolicy(flow, definition, processId, key, variables, caller, traceContext, elsewhere);
+            }
+            if (elsewhere != null) {
+                send(elsewhere, definitionId, key, variables, caller, traceContext);
+                return new StartOutcome(null, false, null, elsewhere);
             }
             createProcessUseCase.handle(new CreateProcessCommand(processId, definitionId, key,
                     variables == null ? List.of() : variables, null, caller, traceContext));
@@ -348,7 +449,7 @@ public class ProcessOperationsService {
     private StartOutcome startUnderPolicy(io.mateu.workflow.application.flowcontrol.FlowControlService flow,
                                           io.mateu.workflow.domain.aggregates.WorkflowDefinition definition,
                                           String processId, String key, List<Variable> variables,
-                                          AuthorizationContext caller, TraceContext traceContext) {
+                                          AuthorizationContext caller, TraceContext traceContext, Elsewhere elsewhere) {
         // Judged before anything is held back: a start the caller may not make must not wait to be refused.
         CreateProcessUseCase.refuseIfCallerMayNotStart(definition, caller, key);
         var values = new java.util.LinkedHashMap<String, String>();
@@ -365,12 +466,19 @@ public class ProcessOperationsService {
                 key, values, caller, io.mateu.workflow.application.flowcontrol.FlowStart.START, null,
                 definition.startPolicy(), false);
         var decision = flow.admit(start, s -> {
+            if (elsewhere != null) {
+                send(elsewhere, definition.id(), s.businessKey(), variables, caller, traceContext);
+                return new io.mateu.workflow.application.flowcontrol.FlowControlService.Started(null, s.businessKey());
+            }
             createProcessUseCase.handle(new CreateProcessCommand(processId, definition.id(), s.businessKey(),
                     variables == null ? List.of() : variables, null, caller, traceContext));
             return new io.mateu.workflow.application.flowcontrol.FlowControlService.Started(processId, s.businessKey());
         }, io.mateu.workflow.application.flowcontrol.FlowControlService.Mode.DEFAULT);
         return switch (decision.outcome()) {
             case STARTED, REPLACED -> {
+                if (elsewhere != null) {
+                    yield new StartOutcome(null, false, decision, elsewhere);
+                }
                 var created = processRepository.findById(processId);
                 if (created.isEmpty()) {
                     throw new NotAcceptingInstancesException(definition.id(), definition.status().name());
@@ -537,13 +645,19 @@ public class ProcessOperationsService {
      */
     public void retryStep(String processId, String stepExecutionId, AuthorizationContext caller) {
         var process = ref(processId);
-        var step = stepExecutionRepository.findById(stepExecutionId)
+        var step = process.local() == null ? null : stepExecutionRepository.findById(stepExecutionId)
                 .filter(found -> processId.equals(found.getProcessId()))
                 .orElseThrow(() -> new ProcessNotFoundException("Process '" + processId
                         + "' has no step execution '" + stepExecutionId + "'."));
         authorize(process.workflowDefinitionId(), caller, "retry a step of process '" + processId + "'");
         authorizeExistingTest(process, caller);
-        refuseStepRetryNotApplied(process, step, caller);
+        if (step != null) {
+            refuseStepRetryNotApplied(process, step, caller);
+        } else if (!RetryStepExecutionUseCase.retriesStepOfProcessIn(process.status())) {
+            // On another shard: its steps are there, and so is who decides about this one.
+            throw new ProcessStateConflictException(processId, "retry step '" + stepExecutionId + "'",
+                    process.status(), "a finished process is not revived");
+        }
         commandDispatcher.dispatch(new RetryStepExecutionRequested(stepExecutionId, processId, asking(processId, caller)));
     }
 

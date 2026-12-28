@@ -37,6 +37,15 @@ public interface ProcessIndexRepository {
     /** Point lookup by business key — the routing key, unique per process. */
     Optional<ProcessIndexRow> findByBusinessKey(String businessKey);
 
+    /**
+     * Every process the index knows with this business key: several where the definition's
+     * {@code businessKeyPolicy} lets it be used again. A store that does not implement it answers the one
+     * {@link #findByBusinessKey} does.
+     */
+    default List<ProcessIndexRow> findAllByBusinessKey(String businessKey) {
+        return findByBusinessKey(businessKey).map(List::of).orElseGet(List::of);
+    }
+
     /** Point lookup by process id (the row's primary key) — how a command finds its owning shard. */
     Optional<ProcessIndexRow> findByProcessId(String processId);
 
