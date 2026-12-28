@@ -78,6 +78,10 @@ public class InboundEventService {
     private final ObjectProvider<MeterRegistry> meterRegistry;
     private final ProcessRepository processes;
 
+    /** What the other shards used; absent in hand-built instances (tests): this shard's receipts alone. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    BusinessKeyPlacement keys;
+
     /** Who an event is from, when it can be believed (a provider, so hand-built instances work without it). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     ObjectProvider<io.mateu.workflow.application.out.EventIdentities> eventIdentities;
@@ -282,7 +286,10 @@ public class InboundEventService {
         }
         var receiver = "trigger:" + definition.id() + "/" + trigger.id();
         var receiptKey = InboundEvents.receiptKey(receiver, event);
-        if (receipts.exists(receiptKey)) {
+        // A key used once only collapses a repeated delivery wherever it arrives. One that may be used again does not.
+        var acrossShards = keys != null && definition.id() != null
+                && definition.keyPolicy() != io.mateu.workflow.domain.aggregates.BusinessKeyPolicy.UNIQUE;
+        if (receipts.exists(receiptKey) || acrossShards && keys.wasUsed(receiptKey)) {
             // Asked before whether it takes events now: there is nothing to hand over again when it does.
             log.info("Event {} from {} already started a process through trigger '{}' of '{}': ignored",
                     event.id(), event.source(), trigger.id(), definition.id());
@@ -352,6 +359,9 @@ public class InboundEventService {
         try {
             if (policy != null && flow != null) {
                 startUnderPolicy(flow, policy, definition, trigger, event, context, businessKey, variables, receiver, acted);
+                if (acrossShards && acted.getLast().outcome() != EventReceipt.Outcome.ERROR) {
+                    keys.used(receiptKey);
+                }
                 return true;
             }
             log.info("Event {} ({}) on '{}' starts workflow '{}' through trigger '{}' (business key {})",
@@ -375,6 +385,9 @@ public class InboundEventService {
         var receipt = receipt(receiver, receiver, EventReceipt.Kind.TRIGGER, event, EventReceipt.Outcome.STARTED,
                 definition.id(), trigger.id(), businessKey, null, null, null);
         receipts.save(receipt);
+        if (acrossShards) {
+            keys.used(receiptKey);
+        }
         acted.add(receipt);
         return true;
     }

@@ -42,8 +42,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>Only top-level creations are placed. A child ({@code parentStepExecutionId != null}) is spawned by
  * a PROCESS step and must stay on its parent's shard, so it goes out on the local upstream unchanged —
- * as does everything when sharding is off ({@code workflow.sharding.enabled=false}) or the registry is
- * empty (a fail-safe: create locally rather than drop the request).
+ * as does everything when sharding is off ({@code workflow.sharding.enabled=false}). With an empty registry a
+ * key already placed still goes to its shard, and a new one is created here (a fail-safe: rather than drop the
+ * request) and placed here. A placed key whose shard has left the fleet: see {@link BusinessKeyPlacement}.
  */
 @Component
 @Slf4j
@@ -57,6 +58,7 @@ public class IngressRouter {
     private final boolean sharding;
     private final boolean placementRequired;
     private final AtomicInteger cursor = new AtomicInteger();
+    private BusinessKeyPlacement keys;
 
     public IngressRouter(UpstreamEventPublisher upstreamEventPublisher,
                          IngressPublisher ingressPublisher,
@@ -72,6 +74,19 @@ public class IngressRouter {
         this.processPlacementRepository = processPlacementRepository;
         this.sharding = sharding;
         this.placementRequired = placementRequired;
+        this.keys = new BusinessKeyPlacement(processPlacementRepository, shardRegistry, processIndexRepository, null,
+                sharding, null, java.time.Duration.ofMinutes(5));
+    }
+
+    /** The engine's own; a hand-built router (tests) has one that knows no definitions and moves no key. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void keys(BusinessKeyPlacement keys) {
+        this.keys = keys;
+    }
+
+    /** Sends a creation to the shard its key is on, for a door that placed it already ({@link BusinessKeyPlacement}). */
+    public void send(ProcessCreationRequested creation, String shardId) {
+        ingressPublisher.publishToShard(creation, shardId);
     }
 
     /**
@@ -111,24 +126,29 @@ public class IngressRouter {
             upstreamEventPublisher.publish(creation);
             return;
         }
-        var shardId = shardFor(creation.businessKey());
+        var shardId = shardFor(creation.workflowDefinitionId(), creation.businessKey());
         if (shardId == null) {
-            // No active shard to place it on — create locally rather than lose the request.
+            // No active shard to place it on, or placed here — create locally rather than lose the request.
             upstreamEventPublisher.publish(creation);
             return;
         }
         ingressPublisher.publishToShard(creation, shardId);
     }
 
-    private String shardFor(String businessKey) {
+    private String shardFor(String workflowDefinitionId, String businessKey) {
         var keyed = businessKey != null && !businessKey.isBlank();
         var placement = processPlacementRepository.getIfAvailable();
 
         if (keyed && placement != null) {
-            var candidate = nextActiveShard();
-            // No active shard: fall through to the local upstream rather than claiming a placement on
-            // a shard that is not accepting work. Claiming would pin the key to it for good.
-            return candidate == null ? null : placement.claim(businessKey, candidate);
+            var active = nextActiveShard();
+            // No active shard: a new key is created here, so it is placed here. Without an id of its own there is
+            // nothing to place it on; where it already is, it stays either way.
+            var candidate = active != null ? active : keys.ownShard();
+            if (candidate == null) {
+                return placement.find(businessKey).orElse(null);
+            }
+            var shardId = keys.place(workflowDefinitionId, businessKey, candidate);
+            return active == null && shardId.equals(candidate) ? null : shardId;
         }
         if (keyed) {
             var existing = processIndexRepository.findByBusinessKey(businessKey)

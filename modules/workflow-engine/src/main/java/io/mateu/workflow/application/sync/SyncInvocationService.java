@@ -74,6 +74,10 @@ public class SyncInvocationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.flowcontrol.FlowControlService> flowControl;
 
+    /** Which shard a business key is on; absent in hand-built instances (tests): the store says. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.BusinessKeyPlacement keys;
+
     @org.springframework.beans.factory.annotation.Value("${workflow.sharding.enabled:false}")
     boolean sharding;
 
@@ -422,7 +426,7 @@ public class SyncInvocationService {
         }
         var businessKey = request.businessKey();
         if (businessKey != null && !businessKey.isBlank()) {
-            var keyOwner = store.claim(businessKey, shardId);
+            var keyOwner = keys == null ? store.claim(businessKey, shardId) : keys.place(definitionId, businessKey, shardId);
             if (!shardId.equals(keyOwner)) {
                 workflowMetrics.syncInvocationRejected(definitionId, SyncInvocationRejectedException.Reason.ON_ANOTHER_SHARD.name());
                 throw new SyncInvocationRejectedException(SyncInvocationRejectedException.Reason.ON_ANOTHER_SHARD,

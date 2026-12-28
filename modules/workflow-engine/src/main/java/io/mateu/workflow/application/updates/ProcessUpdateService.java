@@ -67,6 +67,10 @@ public class ProcessUpdateService {
     final WorkflowMetrics workflowMetrics;
     final ObjectProvider<UpdateWithStartPolicy> policy;
 
+    /** Which shard a business key is on; absent in hand-built instances (tests): this one. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.BusinessKeyPlacement keys;
+
     @Value("${workflow.mode:embedded}")
     String mode = "embedded";
 
@@ -302,6 +306,11 @@ public class ProcessUpdateService {
                     return new StartSubmitted(submitted.update(), submitted.update().withStart(), submitted.timeToWait());
                 }
                 case UpdateWithStartPolicy.Start start -> {
+                    var shard = keys == null ? null : keys.elsewhere(definition.id(), request.businessKey());
+                    if (shard != null) {
+                        // The answer is the process's own, and its updates are kept in its shard's database.
+                        throw ProcessUpdateRejectedException.onAnotherShard(request.businessKey(), shard);
+                    }
                     var started = start(definition, handler, initial, request);
                     if (started != null) {
                         return started;

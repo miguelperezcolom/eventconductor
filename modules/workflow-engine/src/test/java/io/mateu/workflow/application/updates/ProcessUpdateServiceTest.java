@@ -596,4 +596,18 @@ class ProcessUpdateServiceTest {
         assertThatThrownBy(call).isInstanceOf(ProcessUpdateRejectedException.class)
                 .extracting(e -> ((ProcessUpdateRejectedException) e).reason()).isEqualTo(reason);
     }
+
+    /** Its answer is the process's own, and the process is not here: nothing is started, and the caller is told where. */
+    @Test
+    void anUpdateWithStartWhoseKeyIsOnAnotherShardIsRefusedWithTheShard() {
+        service.keys = mock(io.mateu.workflow.application.services.BusinessKeyPlacement.class);
+        when(service.keys.elsewhere("orders", "k")).thenReturn("s1");
+
+        assertThatThrownBy(() -> service.updateWithStart(startRequest("k", "rename", "{\"name\": \"Ana\"}", null)))
+                .isInstanceOfSatisfying(ProcessUpdateRejectedException.class, refused -> {
+                    assertThat(refused.reason()).isEqualTo(ProcessUpdateRejectedException.Reason.ON_ANOTHER_SHARD);
+                    assertThat(refused.shard()).isEqualTo("s1");
+                });
+        verify(create, never()).handle(any());
+    }
 }

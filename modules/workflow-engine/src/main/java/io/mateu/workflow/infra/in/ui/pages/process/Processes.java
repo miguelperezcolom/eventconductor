@@ -178,6 +178,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
                         "start workflow '" + form.workflowDefinitionId + "'");
             }
         });
+        refuseIfSentElsewhere(form, variables, caller);
         io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> createProcessUseCase.handle(new CreateProcessCommand(
                 processId,
                 form.workflowDefinitionId,
@@ -187,6 +188,30 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
                 caller)));
         requireCreated(processId, form.businessKey);
         return processId;
+    }
+
+    /**
+     * In a sharded fleet, a business key another shard has: the start goes there, and the operator is told so instead
+     * of being taken to a process this shard does not have.
+     */
+    private void refuseIfSentElsewhere(CreateProcessForm form, List<Variable> variables,
+                                       io.mateu.workflow.security.AuthorizationContext caller) {
+        var starts = operations == null ? null : operations.getIfAvailable();
+        if (starts == null) {
+            return;
+        }
+        io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> {
+            io.mateu.workflow.application.services.ProcessOperationsService.Elsewhere elsewhere;
+            try {
+                elsewhere = starts.sendElsewhere(form.workflowDefinitionId, form.businessKey, variables, caller, null);
+            } catch (io.mateu.workflow.application.services.ProcessOperationsService.BusinessKeyTakenException e) {
+                throw new io.mateu.uidl.UserFacingException("Process not created", e.getMessage());
+            }
+            if (elsewhere != null) {
+                throw new io.mateu.uidl.UserFacingException("Start sent to another shard", elsewhere.detail()
+                        + " Look for it in the list by its business key.");
+            }
+        });
     }
 
     /** Fails with a message for the operator when the process {@code processId} was not created. */
@@ -312,7 +337,11 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
                 refused.add(e.getMessage());
                 return;
             }
-            commandDispatcher.dispatch(command.apply(row.id()));
+            try {
+                commandDispatcher.dispatch(command.apply(row.id()));
+            } catch (io.mateu.workflow.application.services.ProcessOperationsService.ProcessNotFoundException e) {
+                notNow.add(e.getMessage());
+            }
         });
         if (refused.isEmpty() && notNow.isEmpty()) {
             return null;

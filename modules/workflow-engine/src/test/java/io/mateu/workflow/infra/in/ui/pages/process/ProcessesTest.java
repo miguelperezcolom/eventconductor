@@ -222,4 +222,29 @@ class ProcessesTest {
         assertThat(message.variant()).isEqualTo(io.mateu.uidl.data.NotificationVariant.error);
         assertThat(message.text()).contains("workflow-admin");
     }
+
+    /** The key is on another shard: the start goes there, nothing is created here, and the operator is told so. */
+    @Test
+    void aStartWhoseKeyIsOnAnotherShardIsSentThereAndSaidSo() {
+        var useCase = mock(io.mateu.workflow.application.usecases.process.create.CreateProcessUseCase.class);
+        io.mateu.workflow.security.CallerResolver caller = () -> new io.mateu.workflow.security.AuthorizationContext("hana", List.of(), List.of());
+        var page = new Processes(null, commandDispatcher, null, useCase, caller, null, null);
+        var operations = mock(io.mateu.workflow.application.services.ProcessOperationsService.class);
+        org.mockito.Mockito.when(operations.sendElsewhere(org.mockito.ArgumentMatchers.eq("orders"),
+                        org.mockito.ArgumentMatchers.eq("order-1"), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new io.mateu.workflow.application.services.ProcessOperationsService.Elsewhere("s1", "order-1", "p-9", "RUNNING"));
+        page.operations = new org.springframework.beans.factory.support.StaticListableBeanFactory(java.util.Map.of("operations", operations))
+                .getBeanProvider(io.mateu.workflow.application.services.ProcessOperationsService.class);
+        var form = new CreateProcessForm();
+        form.workflowDefinitionId = "orders";
+        form.businessKey = "order-1";
+        var request = mock(io.mateu.uidl.interfaces.HttpRequest.class);
+        org.mockito.Mockito.when(request.getComponentState(CreateProcessForm.class)).thenReturn(form);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> page.create(request))
+                .isInstanceOf(io.mateu.uidl.UserFacingException.class)
+                .hasMessageContaining("shard 's1'").hasMessageContaining("p-9");
+        org.mockito.Mockito.verifyNoInteractions(useCase);
+    }
 }
