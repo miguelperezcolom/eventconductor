@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.62.0] - 2026-12-29
+
 ### Upgrade notes
 
 - **Sharded fleets: run the projector's backfill once every node is upgraded** if processes were started through
