@@ -3,7 +3,7 @@ title: Sensitive data and encryption
 description: Declare which process variables are sensitive and EventConductor stores and transports them only encrypted (AES-256-GCM, rotatable keys, a codec SPI for KMS/Vault), masks them in the console, REST and MCP, and reveals one only on an audited request.
 ---
 
-Card numbers, national ids, diagnoses: some process variables must never sit in a database, a Kafka topic or a log line in clear. EventConductor lets a definition say which ones they are, and then every place the engine **writes** a value — the process and step tables, the outbox, the broker, the HTTP task queue, the process log — holds only ciphertext, while the engine itself (guards, templates, deadlines, embedded workers) keeps working on the plaintext. It is the counterpart of Temporal's Payload Codec, declared in the definition rather than wired into every client.
+Card numbers, national ids, diagnoses: some process variables must never sit in a database, a Kafka topic or a log line in clear. EventConductor lets a definition say which ones they are, and then every place the engine **writes** a value — the process and step tables, the outbox, the broker, the HTTP task queue, the process log — holds only ciphertext, while the engine itself (guards, templates, deadlines, embedded workers) keeps working on the plaintext. In Kafka mode one topic needs a setting for that, the engine's own `outbox`: see [Upgrading a Kafka deployment](#upgrading-a-kafka-deployment). It is the counterpart of Temporal's Payload Codec, declared in the definition rather than wired into every client.
 
 ## Declaring sensitive variables
 
@@ -73,13 +73,14 @@ The header (`ec:enc:v1:<keyId>`) is authenticated with the value, so the key id 
    |---|---|---|
    | `process_entity` | `variables`, `reply_json` | the process is purged |
    | `step_execution_entity` | `variables`, `scope_json`, `output_json`, `item_label` | the process is purged |
-   | `outbox_message_entity` | `payload` | what matters is `status = 'Pending'`: the rest is history until it is purged |
+   | `outbox_message_entity` | `payload` | what matters is `status` `Pending` or `WaitingForKey`: the rest is history until it is purged |
    | `http_task` | `variables_json` | a worker finishes the task |
    | `buffered_message` (messages kept for a step) | `payload` | it is delivered or its `buffer` time ends |
    | `flow_control_pending` (starts waiting for their `startPolicy`) | `request_json` | the start goes in |
    | `batch_operation` | `parameters_json` | the batch ends |
+   | `form_execution_entity` (the forms engine's tasks) | `variables`, `values` (what people answered) | the task is deleted, or changed: see below |
 
-   On MongoDB they are the collections `ec_process`, `ec_step_execution`, `ec_outbox`, `ec_http_task`, `ec_buffered_message`, `ec_flow_pending` and `ec_batch_operation`. In Kafka mode, also what the topics still hold: a message not consumed yet, or one parked on `dead-letter` that you mean to send again. Forms engines have their own `form_execution.variables`.
+   On MongoDB they are the collections `ec_process`, `ec_step_execution`, `ec_outbox`, `ec_http_task`, `ec_buffered_message`, `ec_flow_pending` and `ec_batch_operation`, and the forms engine's `ec_form_execution`, whose `json` field holds both the variables and the answers. In Kafka mode, also what the topics still hold: a message not consumed yet, or one parked on `dead-letter` that you mean to send again. **The forms engine's tasks are in its own database, and no purge deletes them**: a closed task keeps the key it was last written with, so keep that key for as long as you keep the task. Without it the task is still listed, and its variables and answers cannot be read. `values` is a reserved word: `select count(*) from form_execution_entity where variables like '%ec:enc:v1:2026-04:%' or "values" like '%ec:enc:v1:2026-04:%'`, with backticks on MariaDB.
 4. Remove the old key. If something still needed it, see below.
 
 ### Upgrading a Kafka deployment
@@ -90,7 +91,13 @@ The engine publishes its own events on the `outbox` topic. Before 2.60.0 their s
 2. When none is earlier, set `workflow.encryption.seal-outbox-topic=true` on all of them and restart them, one at a time too: they read both forms.
 3. What was published before stays in clear until the topic's retention ends. Restrict who can read it.
 
-Before going back to an earlier version, turn it off and let the topic drain.
+Before going back to an earlier version, turn it off on every engine, restart them, and let the topic drain. It is empty of sealed events once the `orchestrator-outbox` group has read everything that was there when the last engine restarted. The simplest sign is a `LAG` of 0 in every partition:
+
+```bash
+kafka-consumer-groups.sh --bootstrap-server <broker> --describe --group orchestrator-outbox
+```
+
+With load the lag may never be 0. Note the `LOG-END-OFFSET` of each partition after the last restart, and wait until its `CURRENT-OFFSET` has reached it. With sharding, do the same for the group of each shard on `messages`.
 
 ### When a key is missing
 
@@ -101,9 +108,13 @@ A value sealed with a key that is not configured fails to open with an error nam
 * **A message** for it is not taken as delivered. If other processes waiting for the same message can be opened, they get it, and it must be sent again for this one.
 * **A start waiting for its `startPolicy`** stays waiting.
 * **A batch** whose own values need the key waits, and the batches behind it too. It can be cancelled.
-* **In Kafka mode**, a message that arrives sealed with a missing key goes to [`dead-letter`](/reference/kafka-topics/#dead-letter), so that it does not hold its partition. Send it again to the topic its `x-dead-letter-source` header names once the key is configured.
+* **In Kafka mode**, what arrives for it is taken off the topic and kept in `outbox_message_entity` as `WaitingForKey`, so the partition goes on with the other processes. What comes later on the same topic for the same process waits behind it. The first engine that has the key begins with them within half a minute; thousands take a while to finish. Watch the metric `eventconductor.outbox.waiting.for.key`, and `eventconductor.outbox.waiting.for.key.age` for how long the oldest has waited: `eventconductor.outbox.pending` does not count them, and they do not reach `dead-letter`. The console has no page for them. In the database: `select partition_key, count(*), min(timestamp) from outbox_message_entity where status = 'WaitingForKey' group by partition_key`.
+  * A cancellation waits too. Cancelling a parent that opens, with a child that does not, waits for the child's key, and so does what arrives for the parent afterwards.
+  * An event that does not open though its process does goes to [`dead-letter`](/reference/kafka-topics/#dead-letter) at once, and nothing waits behind it. An example is a worker's answer, when the worker got the new key before the engine, or a wrong one: for its step it is as if there had been no answer, so it goes on with its timeout and its retries, and without a timeout it waits. The same happens to a start or a message that is itself sealed with a missing key. Once the key is configured, send it again to the topic its `x-dead-letter-source` header names. **Give a new key to the engines before anyone else.**
+  * Up to 2.60.0 everything that needed the key went to `dead-letter` at once. What is there from then does not go on by itself: send it again in the same way. While an engine of those versions is still running, what reaches it still goes there.
+  * **Before going back to 2.60.0 or earlier**, which do not know them, see that none is left waiting.
 
-The engine's log names the first 20 rows per key, and says so when there are more. A sealed value that was altered is a different case: it can never be opened, and its event is set aside as `Error` (or on `dead-letter`). When it is a worker that answers with one, its step fails with `WORKER_REPLY_REJECTED`.
+The engine's log names the first 20 rows per key, and says so when there are more. A sealed value that was altered is a different case: it can never be opened, and its event is set aside as `Error` (or on `dead-letter`, in Kafka mode). When it is a worker that answers with one, its step fails with `WORKER_REPLY_REJECTED`.
 
 An engine with no key at all, whose database holds a definition with sensitive variables, refuses to start before it touches any stored work.
 
@@ -142,7 +153,7 @@ The engine, the forms engine and the workers all build their codec the same way 
 | Kafka (`upstream*`, task topics, downstream, dead letters) | every `{name, value}` of the message sealed before it reaches the broker; the engine opens what comes back in one place, before any handler sees it |
 | Kafka, the engine's own events (`outbox`, and `messages` between shards) | the same, only with `workflow.encryption.seal-outbox-topic=true`: see [Upgrading a Kafka deployment](#upgrading-a-kafka-deployment) |
 | HTTP task queue (`http_task`) and its leases | sealed: an HTTP worker gets ciphertext unless it has the keys |
-| Forms engine (`form_execution.variables`) | every value sealed whenever the forms engine has keys (it is a worker and does not know the policy) |
+| Forms engine: the variables and the answers of a task (`form_execution_entity.variables` and `.values`; `ec_form_execution` in MongoDB) | every value sealed whenever the forms engine has keys (it is a worker and does not know the policy) |
 | Messages kept for a step (`buffered_message`) | every `{name, value}` some definition declares sensitive |
 | Batch `SET_VARIABLES` parameters | values whose names any definition declares sensitive |
 | Process log, audit trail | never the value: see [Logs](#logs) |

@@ -122,6 +122,27 @@ class SseTaskTransportTest {
         return transport.receive(List.of("payments", "refunds"), max, Duration.ofSeconds(45), Duration.ofSeconds(3));
     }
 
+    /** The stub does not end the stream, as an engine that only knows long-polls does not. */
+    @Test
+    void stoppingGivesBackWhatNobodyReceivedAndHangsUp() throws Exception {
+        server.createContext("/workflow/api/workers/deactivate", exchange -> {
+            try (exchange) {
+                replies.add("deactivate");
+                exchange.sendResponseHeaders(200, -1);
+            }
+        });
+        behaviour = holding(task("se-1") + task("se-2"));
+        assertThat(receive(1)).hasSize(1);
+
+        transport.deactivate();
+
+        assertThat(replies).hasSize(2);
+        assertThat(replies.get(0)).isEqualTo("deactivate");
+        assertThat(replies.get(1)).contains("/tasks/se-2/release").contains("lt-se-2");
+        assertThat(receive(3)).as("no stream is opened again").isEmpty();
+        assertThat(streams).hasSize(1);
+    }
+
     @Test
     void opensTheStreamWithItsCredentialsAndHandsOutThePushedTasks() throws Exception {
         behaviour = holding(task("se-1") + ": comment\n\n" + "event: ping\ndata:\n\n" + task("se-2"));
@@ -311,6 +332,55 @@ class SseTaskTransportTest {
         assertThat(replies.get(0)).startsWith("/workflow/api/workers/tasks/se-1/log").contains("slow gateway");
         assertThat(replies.get(1)).startsWith("/workflow/api/workers/tasks/se-1/resources").contains("https://example.com/i/1");
         assertThat(replies.get(2)).startsWith("/workflow/api/workers/tasks/se-1/variables").contains("progress");
+    }
+
+    /** Stopped and started again, as a context's lifecycle does: it receives as the first time. */
+    @Test
+    void aTransportStartedAgainReceivesAgain() throws Exception {
+        behaviour = (exchange, n) -> {
+            open(exchange);
+            write(exchange, task("again-" + n));
+            hold();
+        };
+        transport.start(taskId -> { });
+        assertThat(transport.receive(List.of("payments"), 1, Duration.ofSeconds(30), Duration.ofSeconds(5)))
+                .extracting(RemoteTask::id).containsExactly("again-1");
+        try {
+            transport.deactivate();
+        } catch (RemoteTransportException noSuchPathInTheStub) {
+            // the stub's 404
+        }
+        transport.close();
+
+        transport.start(taskId -> { });
+        assertThat(transport.receive(List.of("payments"), 1, Duration.ofSeconds(30), Duration.ofSeconds(5)))
+                .extracting(RemoteTask::id).containsExactly("again-2");
+    }
+
+    /** One limit for the whole stop, and not one for each task that was pushed and not started. */
+    @Test
+    void anEngineThatDoesNotAnswerHoldsUpTheStopOnce() throws Exception {
+        server.createContext("/workflow/api/workers/deactivate", exchange -> hold());
+        behaviour = (exchange, n) -> {
+            open(exchange);
+            write(exchange, task("b-1") + task("b-2") + task("b-3") + task("b-4"));
+            hold();
+        };
+        assertThat(transport.receive(List.of("payments"), 1, Duration.ofSeconds(30), Duration.ofSeconds(5))).hasSize(1);
+
+        var started = System.nanoTime();
+        assertThatThrownBy(() -> transport.deactivate()).isInstanceOf(RemoteTransportException.class);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(9));
+        assertThat(replies).as("not given back one by one").isEmpty();
+    }
+
+    private void hold() {
+        try {
+            release.await(60, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test

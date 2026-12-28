@@ -1,0 +1,15 @@
+id: first-start-camel
+name: A file that was waiting when the application started (camel)
+triggers:
+  - id: waiting-file
+    destination: first-start-camel
+    type: eventconductor.camel.message
+    businessKey: "${data.body.orderId}"
+steps:
+  - id: start
+    type: START
+    name: Arrived
+  - id: end
+    type: END
+    name: Done
+    preconditionStepId: start

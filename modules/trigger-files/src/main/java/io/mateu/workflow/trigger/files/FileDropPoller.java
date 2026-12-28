@@ -8,6 +8,9 @@ import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.trigger.files.FileDropProperties.Claim;
 import io.mateu.workflow.trigger.files.FileDropProperties.Drop;
 
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -64,6 +67,7 @@ public class FileDropPoller implements SchedulerPass, AutoCloseable {
     private final Map<String, Map<String, Attempt>> attempts = new ConcurrentHashMap<>();
     private final Map<String, Instant> nextDue = new ConcurrentHashMap<>();
     private ScheduledExecutorService loop;
+    private boolean startWhenReady;
 
     public FileDropPoller(Map<String, Drop> drops, Function<InboundEvent, InboundEventService.Result> engine) {
         this.drops = new LinkedHashMap<>(drops == null ? Map.of() : drops);
@@ -82,6 +86,21 @@ public class FileDropPoller implements SchedulerPass, AutoCloseable {
             }
             matcher(name, drop); // a bad glob fails the startup
         });
+    }
+
+    /**
+     * Has the loop start once the application is ready, its definitions imported (from Git too): a file handed over
+     * before that finds no trigger, and with {@code claim: move} is not looked at again.
+     */
+    void startWhenReady() {
+        startWhenReady = true;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void applicationReady() {
+        if (startWhenReady) {
+            start();
+        }
     }
 
     /** Starts the background loop (unless there are no drops). */

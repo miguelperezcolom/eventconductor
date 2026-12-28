@@ -45,10 +45,26 @@ public final class LockSections {
             if (step == null || step.type() != StepType.LOCK) {
                 return false;
             }
-            boolean inside = execution.getStatus() == StepExecutionStatus.COMPLETED
-                    ? !closed(execution, step, process, current) : execution.isRetakingItsLock();
-            return inside && workLeft(execution, step, process, current);
+            return inside(execution, step, process, current) && workLeft(execution, step, process, current);
         }).toList();
+    }
+
+    /**
+     * The LOCK steps whose lock the process had when it stopped: taken, and not let go by an UNLOCK since. What it
+     * does now, undoing included, it does inside their sections. In the order they were taken.
+     */
+    public static List<StepExecution> held(Process process, List<StepExecution> current) {
+        return current.stream().filter(execution -> {
+            var step = StepGroups.step(execution);
+            return step != null && step.type() == StepType.LOCK && inside(execution, step, process, current);
+        }).sorted(java.util.Comparator.comparing(StepExecution::getFinishedAt,
+                java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder()))
+                .thenComparingLong(StepExecution::getOrder)).toList();
+    }
+
+    private static boolean inside(StepExecution lock, Step step, Process process, List<StepExecution> current) {
+        return lock.getStatus() == StepExecutionStatus.COMPLETED ? !closed(lock, step, process, current)
+                : lock.isRetakingItsLock();
     }
 
     /** The ids of the steps that may not start: a LOCK before them is waiting to take its lock again. */

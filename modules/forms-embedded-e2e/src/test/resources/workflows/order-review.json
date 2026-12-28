@@ -1,0 +1,6 @@
+{ "id": "order-review", "name": "Order", "version": 1, "sensitiveVariables": [],
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "review", "type": "USER_TASK", "name": "Review", "formId": "order-review", "preconditionStepId": "start" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "review" }
+  ] }

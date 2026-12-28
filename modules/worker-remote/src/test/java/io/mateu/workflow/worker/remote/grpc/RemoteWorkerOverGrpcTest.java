@@ -41,6 +41,58 @@ class RemoteWorkerOverGrpcTest {
         }
     }
 
+    private RemoteWorker overTheNetwork() {
+        var transport = new GrpcStreamTransport(new GrpcStreamTransport.Config("localhost:" + engine.port(), false, "key",
+                Map.of(), "w-grpc", 2, Duration.ofSeconds(5), Duration.ofSeconds(30)));
+        TaskHandler<In, Out> handler = (input, context) -> new Out("Hello, " + input.name());
+        var registry = new TaskRegistry(List.of(new TaskRegistration<>("step", 1, "greetings", In.class, Out.class, handler)));
+        return new RemoteWorker(transport, new RemoteWorker.Settings("w-grpc", List.of("greetings"), 1, Duration.ofSeconds(2),
+                Duration.ofSeconds(30), null, Duration.ofMillis(50), Duration.ofMillis(200), 3, Duration.ofSeconds(1)),
+                (sink, cancellations) -> new TaskDispatcher(registry, sink, cancellations, true, TaskTracing.NOOP));
+    }
+
+    private void awaitDone(int tasks) {
+        await().atMost(Duration.ofSeconds(20)).until(() -> engine.of(WorkerMessage.KindCase.COMPLETE).size() == tasks);
+    }
+
+    /** As a context's lifecycle does: the channel it closed is opened again. */
+    @Test
+    void aWorkerStoppedAndStartedAgainServesAgain() throws Exception {
+        engine = new FakeGrpcEngine(true, true);
+        worker = overTheNetwork();
+        worker.start();
+        await().atMost(Duration.ofSeconds(20)).until(engine::connected);
+        engine.push(FakeGrpcEngine.task("before", 1));
+        awaitDone(1);
+        worker.stop();
+
+        worker.start();
+        await().atMost(Duration.ofSeconds(20)).until(() -> engine.of(WorkerMessage.KindCase.HELLO).size() == 2);
+        engine.push(FakeGrpcEngine.task("after", 1));
+        awaitDone(2);
+        assertThat(worker.engineUnavailable()).isFalse();
+    }
+
+    /** It is told, and nobody waits for its answer. */
+    @Test
+    void anEngineThatDoesNotAnswerDoesNotHoldUpTheStop() throws Exception {
+        engine = new FakeGrpcEngine(true, true);
+        engine.responder = message -> message.getKindCase() == WorkerMessage.KindCase.HELLO ? FakeGrpcEngine.ack(message) : null;
+        worker = overTheNetwork();
+        worker.start();
+        await().atMost(Duration.ofSeconds(20)).until(engine::connected);
+        for (int i = 0; i < 4; i++) {
+            engine.push(FakeGrpcEngine.task("t-" + i, 1));
+        }
+        await().atMost(Duration.ofSeconds(20)).until(() -> !engine.of(WorkerMessage.KindCase.COMPLETE).isEmpty());
+
+        var started = System.nanoTime();
+        worker.stop();
+
+        // The grace (1 s) for the one that waits for its answer, and closing the channel.
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(15));
+    }
+
     @Test
     void servesPushedTasksCompletesFailsAndHeartbeatsOnTheStream() throws Exception {
         engine = new FakeGrpcEngine(true);

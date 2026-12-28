@@ -97,31 +97,55 @@ class Dist35SensitiveVariablesOverKafkaTest extends AbstractDistTest {
     }
 
     /**
-     * A message sealed with a key the engine lacks does not stop those behind it in its partition: it goes to the
-     * dead-letter topic as it came, and runs once it is sent again to where it came from with the key in place.
+     * A key goes missing while processes that need it are running, and comes back: what arrived for them meanwhile (the
+     * worker's answers, the engine's own events) waits, those that do not need it go on in the same partitions, and all of
+     * them finish by themselves, with nothing on the dead-letter topic. A start sealed with it has no process yet: it is
+     * parked, and holds nothing.
      */
     @Test
-    void whatCannotBeOpenedIsParkedAsItCameAndRunsWhenSentAgainWithItsKey() throws Exception {
+    void whatNeedsAMissingKeyWaitsForItAndGoesOnByItself() {
         var later = new byte[32];
         java.util.Arrays.fill(later, (byte) 7);
+        var withBoth = Map.<String, Object>of("workflow.encryption.seal-outbox-topic", "true",
+                "workflow.encryption.keys.dist", KEY,
+                "workflow.encryption.keys.later", java.util.Base64.getEncoder().encodeToString(later),
+                "workflow.encryption.active-key", "later");
+        var tasks = new java.util.concurrent.CopyOnWriteArrayList<io.mateu.workflow.dtos.events.integration.TaskExecutionRequested>();
+        WorkerStub.on("dist-sensitive", "charge", (task, n) -> tasks.add(task));
+        orchestrator.close();
+        orchestrator = DistInfra.startOrchestrator(withBoth);
+        for (int i = 0; i < 12; i++) {
+            createProcess("dist-sensitive", "dist35-wait-" + i, new Variable("cardNumber", CARD));
+        }
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(60)).until(() -> tasks.size() == 12);
+
+        orchestrator.close();
+        orchestrator = DistInfra.startOrchestrator(Map.of("workflow.encryption.keys.dist", KEY,
+                "workflow.encryption.seal-outbox-topic", "true"));
+        WorkerStub.reset();
+        tasks.forEach(task -> WorkerStub.complete(task));
         var sealed = new io.mateu.workflow.crypto.VariableEncryption(
                 new io.mateu.workflow.crypto.AesGcmVariableCodec("later", Map.of("later", later))).seal(CARD);
         createProcess("dist-sensitive", "dist35-later", new Variable("cardNumber", sealed));
-        createProcess("dist-sensitive", "dist35-behind", new Variable("cardNumber", CARD));
-        awaitProcessCompleted("dist35-behind");
-        var parked = rawRecords("dead-letter", "dist35-later");
-        assertThat(parked).hasSize(1).first().asString().contains("ec:enc:v1:later:");
-        assertThat(DistInfra.jdbc().queryForObject("SELECT count(*) FROM process_entity WHERE business_key = 'dist35-later'",
-                Integer.class)).isZero();
+        for (int i = 0; i < 12; i++) {
+            createProcess("dist-sensitive", "dist35-behind-" + i, new Variable("cardNumber", CARD));
+        }
+        for (int i = 0; i < 12; i++) {
+            awaitProcessCompleted("dist35-behind-" + i);
+        }
+        var jdbc = DistInfra.jdbc();
+        var waiting = "SELECT count(*) FROM outbox_message_entity WHERE status = 'WaitingForKey'";
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(60))
+                .until(() -> jdbc.queryForObject(waiting, Integer.class) >= 12);
+        assertThat(rawRecords("dead-letter", "dist35-later")).isNotEmpty().allSatisfy(record -> assertThat(record).doesNotContain(CARD));
 
         orchestrator.close();
-        orchestrator = DistInfra.startOrchestrator(Map.of(
-                "workflow.encryption.seal-outbox-topic", "true",
-                "workflow.encryption.keys.dist", KEY,
-                "workflow.encryption.keys.later", java.util.Base64.getEncoder().encodeToString(later),
-                "workflow.encryption.active-key", "dist"));
-        DistInfra.publishRawUpstream(parked.getFirst());
-        awaitProcessCompleted("dist35-later");
+        orchestrator = DistInfra.startOrchestrator(withBoth);
+        for (int i = 0; i < 12; i++) {
+            awaitProcessCompleted("dist35-wait-" + i);
+        }
+        assertThat(jdbc.queryForObject(waiting, Integer.class)).isZero();
+        assertThat(rawRecords("dead-letter", processId("dist35-wait-0"), Duration.ofSeconds(5))).isEmpty();
     }
 
     /**
@@ -157,6 +181,10 @@ class Dist35SensitiveVariablesOverKafkaTest extends AbstractDistTest {
     }
 
     private static List<String> rawRecords(String topic, String processId) {
+        return rawRecords(topic, processId, Duration.ofSeconds(30));
+    }
+
+    private static List<String> rawRecords(String topic, String processId, Duration wait) {
         var props = Map.<String, Object>of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, DistInfra.bootstrapServers(),
                 ConsumerConfig.GROUP_ID_CONFIG, "dist35-" + UUID.randomUUID(),
@@ -166,7 +194,7 @@ class Dist35SensitiveVariablesOverKafkaTest extends AbstractDistTest {
         var found = new ArrayList<String>();
         try (var consumer = new KafkaConsumer<String, String>(props)) {
             consumer.subscribe(List.of(topic));
-            var deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+            var deadline = System.nanoTime() + wait.toNanos();
             while (found.isEmpty() && System.nanoTime() < deadline) {
                 for (var record : consumer.poll(Duration.ofMillis(500))) {
                     if (record.value() != null && record.value().contains(processId)) {

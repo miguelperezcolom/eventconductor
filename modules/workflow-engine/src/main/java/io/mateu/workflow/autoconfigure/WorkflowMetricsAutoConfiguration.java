@@ -130,6 +130,21 @@ public class WorkflowMetricsAutoConfiguration {
                                 + "can least afford to answer it once per pod per scrape")
                         .strongReference(true)
                         .register(registry);
+                var status = OutboxMessageStatus.WaitingForKey.name();
+                Gauge.builder(MicrometerWorkflowMetrics.OUTBOX_WAITING_FOR_KEY,
+                                new CachedCount(() -> repository.countByStatus(status), gaugeTtl), CachedCount::value)
+                        .description("Events that wait in the outbox table for an encryption key this engine does not have,"
+                                + " with those behind them (Kafka mode). Sampled at most once per workflow.metrics.gauge-ttl")
+                        .strongReference(true)
+                        .register(registry);
+                Gauge.builder(MicrometerWorkflowMetrics.OUTBOX_WAITING_FOR_KEY_AGE, new CachedCount(() ->
+                                repository.findByStatusOrderByTimestamp(status, org.springframework.data.domain.PageRequest.of(0, 1)).stream()
+                                        .mapToLong(row -> Math.max(0, java.time.Duration.between(row.getTimestamp(),
+                                                java.time.LocalDateTime.now()).toSeconds())).findFirst().orElse(0), gaugeTtl), CachedCount::value)
+                        .description("How long the oldest of them has waited; 0 with none")
+                        .baseUnit("seconds")
+                        .strongReference(true)
+                        .register(registry);
             }));
         }
     }

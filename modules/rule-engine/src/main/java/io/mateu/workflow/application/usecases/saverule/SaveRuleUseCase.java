@@ -27,6 +27,9 @@ public class SaveRuleUseCase {
             rule = withId(rule, UUID.randomUUID().toString());
         }
         ruleValidator.validate(rule);
+        for (var warning : ruleValidator.warnings(rule)) {
+            log.warn("Rule '{}' ({}): {}", rule.name(), rule.id(), warning);
+        }
         var id = ruleRepository.save(rule);
         ruleCatalogEventPublisher.published(rule);
         ruleCatalogMetrics.ruleSaved(id);

@@ -12,6 +12,7 @@ import io.mateu.workflow.worker.grpc.WorkerStreamGrpc;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,6 +32,7 @@ public class WorkerStreamService extends WorkerStreamGrpc.WorkerStreamImplBase {
     private final HttpTaskWaiters waiters;
     private final HttpWorkersProperties properties;
     private final int maxStreams;
+    private final Duration silence;
 
     private final Set<WorkerSession> sessions = ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService ticker;
@@ -38,6 +40,13 @@ public class WorkerStreamService extends WorkerStreamGrpc.WorkerStreamImplBase {
 
     public WorkerStreamService(HttpTaskService service, HttpTaskWaiters waiters, HttpWorkersProperties properties,
                                int maxStreams) {
+        this(service, waiters, properties, maxStreams, Duration.ZERO);
+    }
+
+    /** @param silence how long a worker whose lease ran out in silence is given nothing: see {@link WorkerSession} */
+    public WorkerStreamService(HttpTaskService service, HttpTaskWaiters waiters, HttpWorkersProperties properties,
+                               int maxStreams, Duration silence) {
+        this.silence = silence;
         this.service = service;
         this.waiters = waiters;
         this.properties = properties;
@@ -66,7 +75,7 @@ public class WorkerStreamService extends WorkerStreamGrpc.WorkerStreamImplBase {
                         + maxStreams + "); retry shortly"));
             }
             session = new WorkerSession(out, service, waiters, properties,
-                    credential == null ? "unknown" : credential, sessions::remove);
+                    credential == null ? "unknown" : credential, silence, sessions::remove);
             sessions.add(session);
         }
         return session;

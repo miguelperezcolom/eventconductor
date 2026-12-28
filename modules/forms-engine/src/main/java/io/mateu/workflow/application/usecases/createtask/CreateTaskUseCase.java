@@ -11,8 +11,10 @@ import io.mateu.workflow.domain.Variable;
 import io.mateu.workflow.dtos.events.integration.HumanTaskChanged;
 import io.mateu.workflow.dtos.humantasks.HumanTaskAssignment;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -24,7 +26,12 @@ import java.util.UUID;
  * the {@code __task} variable (see {@link HumanTaskAssignment}); a task from an engine that sends none
  * names nobody, as every task did before assignment existed. The engine's own variables are not kept
  * among the ones the task shows.
+ *
+ * <p>A request arrives at least once: a node that stops before it says it is done, or a broker, delivers it again.
+ * The step execution and its attempt name one dispatch of the step, so they name its task too: a request that
+ * arrives again finds it, whatever became of it, and opens no other. A retry of the step is another attempt.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class CreateTaskUseCase {
@@ -34,10 +41,15 @@ public class CreateTaskUseCase {
     final HumanTaskEvents humanTaskEvents;
 
     public void handle(CreateTaskCommand command) {
+        if (alreadyOpened(command)) {
+            log.info("Attempt {} of step execution {} has its task already: the request arrived again",
+                    command.attempt(), command.stepExecutionId());
+            return;
+        }
         var variables = command.variables() == null ? List.<Variable>of() : command.variables();
         var assignment = assignmentOf(variables);
         var task = FormExecution.builder()
-                .id(UUID.randomUUID().toString())
+                .id(idOf(command))
                 .formId(command.formId())
                 .processId(command.processId())
                 .stepId(command.stepId())
@@ -60,12 +72,34 @@ public class CreateTaskUseCase {
                 .escalationLevel(0)
                 .restricted(assignment.restricted())
                 .build();
-        formExecutionRepository.save(task);
+        if (!formExecutionRepository.create(task)) {
+            log.info("Attempt {} of step execution {} was given its task by another node meanwhile",
+                    command.attempt(), command.stepExecutionId());
+            return;
+        }
         formsMetrics.taskCreated(command.formId());
         humanTaskEvents.changed(task, HumanTaskChanged.CREATED);
         if (task.isAssigned()) {
             humanTaskEvents.changed(task, HumanTaskChanged.ASSIGNED);
         }
+    }
+
+    /** Whether the dispatch has its task: also one from an earlier version, whose id says nothing of it. */
+    private boolean alreadyOpened(CreateTaskCommand command) {
+        return namesItsDispatch(command) && formExecutionRepository.findByStepExecutionId(command.stepExecutionId())
+                .stream().anyMatch(task -> command.attempt().equals(task.attempt()));
+    }
+
+    /** An engine older than 2.55 does not say which attempt it is: its requests cannot be told from a retry. */
+    private static boolean namesItsDispatch(CreateTaskCommand command) {
+        return command.stepExecutionId() != null && command.attempt() != null;
+    }
+
+    /** The same id for the same dispatch, so that of two nodes given the request at once only one stores the task. */
+    static String idOf(CreateTaskCommand command) {
+        return (namesItsDispatch(command)
+                ? UUID.nameUUIDFromBytes((command.stepExecutionId() + ":" + command.attempt()).getBytes(StandardCharsets.UTF_8))
+                : UUID.randomUUID()).toString();
     }
 
     /**

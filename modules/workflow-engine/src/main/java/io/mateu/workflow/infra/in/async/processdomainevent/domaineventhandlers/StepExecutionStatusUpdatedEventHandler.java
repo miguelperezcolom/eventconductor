@@ -244,9 +244,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                                 if (iteration.getStatus().isInFlightAtAWorker()) {
                                     downstreamEventPublisher.publish(iteration.cancellation(), iteration.topic());
                                 }
+                                iteration.cancelQuietly();
                                 cancelChildProcessService.rollBackChildrenOf(iteration,
                                         "its group '" + plan.groupId() + "' in " + execution.getProcessId() + " failed");
-                                iteration.cancelQuietly();
                                 stepExecutionRepository.save(iteration);
                             }
                         }
@@ -257,9 +257,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                     } else {
                         execution.logInfo("Step " + execution.getStepId() + " cancelled: its group '" + plan.groupId()
                                 + "' failed, and is being compensated before it routes on.");
+                        execution.updateStatus(StepExecutionStatus.CANCELLED);
                         cancelChildProcessService.rollBackChildrenOf(execution,
                                 "its group '" + plan.groupId() + "' in " + execution.getProcessId() + " failed");
-                        execution.updateStatus(StepExecutionStatus.CANCELLED);
                     }
                     stepExecutionRepository.save(execution);
                 }
@@ -382,6 +382,13 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             wakeParentOf(process);
             return;
         }
+        if (decision.outcome() == CompensationService.Outcome.RUN
+                || decision.outcome() == CompensationService.Outcome.RUN_AGAIN) {
+            if (waitsForTheLocksToUndoUnder(processId, executions, decision)) {
+                return; // it is woken when it is given the one it queues for
+            }
+            process = processRepository.findById(processId).orElseThrow();
+        }
         switch (decision.outcome()) {
             case RUN -> {
                 // The compensation step is a regular StepExecution created at process-start
@@ -426,6 +433,14 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             }
             case NONE, WAITING -> { /* nothing to start now */ }
         }
+    }
+
+    private boolean waitsForTheLocksToUndoUnder(String processId, List<StepExecution> executions,
+                                             CompensationService.Decision decision) {
+        var waits = new boolean[1];
+        underLock(processId, () -> waits[0] = stepOverProcessUseCase.waitsForTheLocksToUndoUnder(processId, executions,
+                decision.units().isEmpty() ? null : decision.units().get(0)));
+        return waits[0];
     }
 
     /**
@@ -518,6 +533,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             return;
         }
         stepExecutionRepository.findById(process.getParentStepExecutionId()).ifPresent(parentStep -> {
+            if (parentStep.getStatus() == StepExecutionStatus.AWAITING_RETRY) {
+                return; // it is not being undone: it starts its next child when its backoff ends
+            }
             parentStep.announceStatusAgain();
             stepExecutionRepository.save(parentStep);
         });
@@ -549,8 +567,8 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
 
     /**
      * Starts a compensation run over {@code units}: the container (a new pass of {@code compensation} when
-     * {@code runsAgain}, which supersedes it) and then one iteration per unit, all under the process lock and as one
-     * batch of writes. Under the lock, a step-over never sees the container without its iterations unless a write
+     * {@code runsAgain} or when it has run before, which supersedes it) and then one iteration per unit, all under
+     * the process lock and as one batch of writes. Under the lock, a step-over never sees the container without its iterations unless a write
      * failed; then it adds the missing ones (see {@code WorkflowOrchestrationService#addMissingIterations}), and the
      * container goes first so that a failure always leaves that case, never iterations of a run that was not stored.
      * With JPA the lock is a transaction, and the writes land together or not at all.
@@ -568,7 +586,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                 return;
             }
             var run = compensation;
-            if (runsAgain) {
+            // One that was cancelled half way, or failed, and then brought back: its iterations are of the units it
+            // was given then. The ones it did are undone (see CompensationService), and the others are these units.
+            if (runsAgain || run.compensatedStepId() != null) {
                 run.supersede(null);
                 stepExecutionRepository.save(run);
                 renewFallbackOf(run);

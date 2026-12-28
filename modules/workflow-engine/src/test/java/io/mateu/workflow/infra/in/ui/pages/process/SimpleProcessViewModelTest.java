@@ -291,6 +291,30 @@ class SimpleProcessViewModelTest {
         verify(publisher).dispatch(new RestartProcessRequested("p-1"));
     }
 
+    /** What picking the process up does to its parent is judged by who is at the console: the request says who. */
+    @Test
+    void retryAndRestartSayWhoIsAtTheConsoleWhenTheEngineHasToKnow() {
+        var publisher = mock(CommandDispatcher.class);
+        var view = requesting(publisher);
+        view.id = "p-1";
+        var ana = new io.mateu.workflow.security.AuthorizationContext("ana", List.of("ops"), List.of("agent"));
+
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("caller", (io.mateu.workflow.security.CallerResolver) () -> ana);
+        view.callers = beans.getBeanProvider(io.mateu.workflow.security.CallerResolver.class);
+        var gate = mock(io.mateu.workflow.application.services.ProcessOperationsService.class);
+        beans.addBean("gate", gate);
+        view.processOperations = beans.getBeanProvider(io.mateu.workflow.application.services.ProcessOperationsService.class);
+        view.retryProcess(null);
+        org.mockito.Mockito.when(gate.asking("p-1", ana)).thenReturn(ana);
+        view.retryProcess(null);
+        view.restartProcess(null);
+
+        verify(publisher).dispatch(new RetryProcessRequested("p-1"));
+        verify(publisher).dispatch(new RetryProcessRequested("p-1", ana));
+        verify(publisher).dispatch(new RestartProcessRequested("p-1", ana));
+    }
+
     /** A view whose toolbar requests go to {@code publisher}; reloading it answers itself (no repositories here). */
     private static SimpleProcessViewModel requesting(CommandDispatcher publisher) {
         return new SimpleProcessViewModel(publisher, null, null, null, null, null, null, null, null, null) {

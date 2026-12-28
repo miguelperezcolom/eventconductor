@@ -172,6 +172,10 @@ spring:
       maximum-pool-size: ${DB_POOL_SIZE:16}
 
   jpa:
+    # A request gives its connection back after each transaction. With Spring's default (true) it keeps it until it
+    # has answered, also while it waits for Kafka or for a second one: a burst of requests then empties the pool, and
+    # the consumers and the relay stop with it.
+    open-in-view: false
     database-platform: ${JPA_DIALECT:org.hibernate.dialect.PostgreSQLDialect}
     hibernate:
       # In production set DDL_AUTO=validate so Hibernate validates against the

@@ -50,6 +50,7 @@ class GrpcWorkersAutoConfigurationTest {
                     assertThat(properties.getMaxStreams()).isEqualTo(7);
                     assertThat(properties.getMaxInboundMessageSize().toMegabytes()).isEqualTo(1);
                     assertThat(properties.getPermitKeepAliveTime().toSeconds()).isEqualTo(5);
+                    assertThat(properties.noticedWithin().toSeconds()).as("by default").isEqualTo(20);
                     assertThat(properties.getTls().isEnabled()).isTrue();
                     assertThat(properties.getTls().getCertChain()).isEqualTo("/c");
                     assertThat(properties.getTls().getPrivateKey()).isEqualTo("/k");

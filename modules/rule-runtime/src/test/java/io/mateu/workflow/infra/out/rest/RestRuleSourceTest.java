@@ -78,4 +78,53 @@ class RestRuleSourceTest {
         var unreachable = new RestRuleSource("http://localhost:1", new RuleJsonMapper());
         assertThatThrownBy(unreachable::findAll).isInstanceOf(IllegalStateException.class);
     }
+
+    /** A catalog that asks for {@code user:s3cret} or for the token {@code t0ken}. */
+    private static HttpServer protectedCatalog() throws IOException {
+        var catalog = HttpServer.create(new InetSocketAddress(0), 0);
+        var accepted = java.util.Set.of("Basic " + java.util.Base64.getEncoder().encodeToString("user:s3cret".getBytes(StandardCharsets.UTF_8)),
+                "Bearer t0ken");
+        catalog.createContext("/rules", exchange -> {
+            var known = accepted.contains(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            var bytes = (known ? "[" + RULE_JSON + "]" : "").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(known ? 200 : 401, known ? bytes.length : -1);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        catalog.start();
+        return catalog;
+    }
+
+    private static io.mateu.workflow.application.out.RuleSource configured(String... properties) {
+        var source = new java.util.concurrent.atomic.AtomicReference<io.mateu.workflow.application.out.RuleSource>();
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
+                        io.mateu.workflow.autoconfigure.RuleRuntimeAutoConfiguration.class))
+                .withPropertyValues("rules.source=rest").withPropertyValues(properties)
+                .run(context -> source.set(context.getBean(io.mateu.workflow.application.out.RuleSource.class)));
+        return source.get();
+    }
+
+    @Test
+    void aCatalogThatAsksForAUserOrATokenIsGivenTheConfiguredOnes() throws IOException {
+        var catalog = protectedCatalog();
+        try {
+            var url = "rules.catalog.url=http://localhost:" + catalog.getAddress().getPort();
+            assertThat(configured(url, "rules.catalog.username=user", "rules.catalog.password=s3cret").findAll()).hasSize(1);
+            assertThat(configured(url, "rules.catalog.token= t0ken ").findAll()).hasSize(1);
+            assertThatThrownBy(() -> configured(url).findAll()).hasMessageContaining("401")
+                    .hasMessageContaining("rules.catalog.username");
+            assertThatThrownBy(() -> configured(url, "rules.catalog.username=user", "rules.catalog.password=wrong-one").findAll())
+                    .hasMessageContaining("did not accept").hasStackTraceContaining("401")
+                    .satisfies(e -> assertThat(trace(e)).doesNotContain("wrong-one"));
+        } finally {
+            catalog.stop(0);
+        }
+    }
+
+    private static String trace(Throwable e) {
+        var text = new java.io.StringWriter();
+        e.printStackTrace(new java.io.PrintWriter(text));
+        return text.toString();
+    }
 }

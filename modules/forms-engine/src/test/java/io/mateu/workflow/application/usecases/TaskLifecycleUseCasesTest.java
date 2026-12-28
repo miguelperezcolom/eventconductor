@@ -109,6 +109,109 @@ class TaskLifecycleUseCasesTest {
                 taskAuthorization, events, inbox);
     }
 
+    private List<io.mateu.workflow.dtos.events.integration.TaskStatusChanged> repliesSent() {
+        return org.mockito.Mockito.mockingDetails(streamBridge).getInvocations().stream()
+                .filter(call -> "send".equals(call.getMethod().getName()))
+                .map(call -> call.getArguments()[1])
+                .filter(io.mateu.workflow.dtos.events.integration.TaskStatusChanged.class::isInstance)
+                .map(io.mateu.workflow.dtos.events.integration.TaskStatusChanged.class::cast).toList();
+    }
+
+    private static CompleteTaskCommand answering(String taskId, String decision) {
+        return new CompleteTaskCommand(taskId, List.of(new io.mateu.workflow.domain.Value("decision", decision)));
+    }
+
+    /**
+     * The same person's form sent twice at once with different answers (two tabs, a double click). Whichever comes
+     * first, the engine is told one thing and the task's record says the same; the other is told theirs was not taken.
+     */
+    @org.junit.jupiter.api.Test
+    void twoSubmissionsAtOnceLeaveTheRecordAndTheProcessWithTheSameAnswers() {
+        save(task("t1").status(FormExecutionStatus.ASSIGNED).userId("carol"));
+        // The second arrives while the first is telling the engine.
+        var second = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var once = new java.util.concurrent.atomic.AtomicBoolean();
+        when(streamBridge.send(anyString(), org.mockito.ArgumentMatchers.isA(
+                io.mateu.workflow.dtos.events.integration.TaskStatusChanged.class))).thenAnswer(call -> {
+            if (once.compareAndSet(false, true)) {
+                second.set(org.assertj.core.api.Assertions.catchThrowable(() -> complete.handle(answering("t1", "REJECT"), CAROL)));
+            }
+            return true;
+        });
+
+        complete.handle(answering("t1", "APPROVE"), CAROL);
+
+        assertThat(second.get()).isInstanceOf(TaskActionRefusedException.class).hasMessageContaining("already been submitted");
+        assertThat(repliesSent()).isNotEmpty().allSatisfy(reply -> assertThat(reply.variables())
+                .extracting(io.mateu.workflow.dtos.Variable::value).containsExactly("APPROVE"));
+        assertThat(repository.findById("t1").orElseThrow().values())
+                .containsExactly(new io.mateu.workflow.domain.Value("decision", "APPROVE"));
+        assertThat(repository.findById("t1").orElseThrow().status()).isEqualTo(FormExecutionStatus.COMPLETED);
+    }
+
+    /**
+     * A node that stops after telling the engine and before closing the task leaves it open with its answers on it.
+     * Submitting it again closes it with those, which are the ones the process has.
+     */
+    @org.junit.jupiter.api.Test
+    void aTaskLeftOpenAfterItsAnswerWasSentIsClosedWithThatAnswer() {
+        save(task("t1").status(FormExecutionStatus.ASSIGNED).userId("carol"));
+        when(streamBridge.send(anyString(), org.mockito.ArgumentMatchers.isA(
+                io.mateu.workflow.dtos.events.integration.TaskStatusChanged.class))).thenAnswer(call -> {
+            throw new StackOverflowError("the node stops here"); // nothing after this line runs
+        }).thenReturn(true);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> complete.handle(answering("t1", "APPROVE"), CAROL))
+                .isInstanceOf(StackOverflowError.class);
+        assertThat(repository.findById("t1").orElseThrow().isOpen()).isTrue();
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> complete.handle(answering("t1", "REJECT"), CAROL))
+                .isInstanceOf(TaskActionRefusedException.class);
+
+        assertThat(repliesSent()).hasSize(2).allSatisfy(reply -> assertThat(reply.variables())
+                .extracting(io.mateu.workflow.dtos.Variable::value).containsExactly("APPROVE"));
+        var closed = repository.findById("t1").orElseThrow();
+        assertThat(closed.status()).isEqualTo(FormExecutionStatus.COMPLETED);
+        assertThat(closed.values()).containsExactly(new io.mateu.workflow.domain.Value("decision", "APPROVE"));
+    }
+
+    /** A refused reply takes back what it wrote, and only that: a draft that was there is there again. */
+    @org.junit.jupiter.api.Test
+    void aRefusedReplyLeavesTheDraftAndAnEarlierSubmissionAsTheyWere() {
+        var refusing = org.mockito.Mockito.when(streamBridge.send(anyString(), org.mockito.ArgumentMatchers.isA(
+                io.mateu.workflow.dtos.events.integration.TaskStatusChanged.class)));
+        refusing.thenReturn(false);
+        var draft = List.of(new io.mateu.workflow.domain.Value("decision", "DRAFT"));
+        save(task("t1").status(FormExecutionStatus.ASSIGNED).userId("carol").values(draft));
+        save(task("t2").status(FormExecutionStatus.ASSIGNED).userId("carol").values(draft)
+                .submittedAt(java.time.LocalDateTime.of(2026, 1, 1, 0, 0)));
+
+        for (var id : List.of("t1", "t2")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> complete.handle(answering(id, "APPROVE"), CAROL))
+                    .isInstanceOf(io.mateu.workflow.worker.WorkerReply.ReplyNotAcceptedException.class);
+            assertThat(repository.findById(id).orElseThrow().values()).as(id).isEqualTo(draft);
+        }
+        assertThat(repository.findById("t1").orElseThrow().submittedAt()).isNull();
+        // That one may have reached the engine: it is still the one that counts.
+        assertThat(repository.findById("t2").orElseThrow().submittedAt()).isNotNull();
+    }
+
+    /** A reply the broker refused was not an answer: the person may give another. */
+    @org.junit.jupiter.api.Test
+    void afterARefusedReplyTheTaskTakesAnotherAnswer() {
+        save(task("t1").status(FormExecutionStatus.ASSIGNED).userId("carol"));
+        when(streamBridge.send(anyString(), org.mockito.ArgumentMatchers.isA(
+                io.mateu.workflow.dtos.events.integration.TaskStatusChanged.class))).thenReturn(false);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> complete.handle(answering("t1", "APPROVE"), CAROL))
+                .isInstanceOf(io.mateu.workflow.worker.WorkerReply.ReplyNotAcceptedException.class);
+        assertThat(repository.findById("t1").orElseThrow().values()).isEmpty();
+        when(streamBridge.send(anyString(), any())).thenReturn(true);
+
+        complete.handle(answering("t1", "REJECT"), CAROL);
+
+        assertThat(repository.findById("t1").orElseThrow().values())
+                .containsExactly(new io.mateu.workflow.domain.Value("decision", "REJECT"));
+    }
+
     /**
      * What another writer does right after the next read of a task, once: the interleaving of two
      * transitions of one task — the first has read it, the second runs whole, the first writes.

@@ -1,0 +1,10 @@
+id: dist-billed-trip
+name: has a hotel booked, and charges it
+version: 1
+namespace: billing
+requiredRoles: [billing-admins]
+steps:
+  - {id: start, type: START, name: s}
+  - {id: hotel, type: PROCESS, name: h, childWorkflowDefinitionId: dist-sales-hotel, retries: 0, preconditionStepId: start}
+  - {id: charge, type: ACTION, name: c, topic: work, retries: 0, preconditionStepId: hotel}
+  - {id: end, type: END, name: e, preconditionStepId: charge}

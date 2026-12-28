@@ -4,7 +4,13 @@ import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
 import io.mateu.workflow.application.out.DeadLetterPublisher;
 import io.mateu.workflow.ddd.DomainEvent;
+import io.mateu.workflow.dtos.events.integration.CompleteStepManuallyRequested;
 import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
+import io.mateu.workflow.dtos.events.integration.RestartProcessRequested;
+import io.mateu.workflow.dtos.events.integration.RetryFromStepRequested;
+import io.mateu.workflow.dtos.events.integration.RetryProcessRequested;
+import io.mateu.workflow.dtos.events.integration.RetryStepExecutionRequested;
+import io.mateu.workflow.security.AuthorizationContext;
 import io.mateu.workflow.security.Initiator;
 import io.mateu.workflow.security.signing.EnvelopeVerifier;
 import io.mateu.workflow.security.signing.ProducerSigningAutoConfiguration;
@@ -154,7 +160,22 @@ public class InboundAuthenticity {
             // Who it is on behalf of is a trusted producer's word (the engine's own trigger starts), nobody else's.
             return trusted ? asIdentity : asIdentity.withOnBehalfOf(null);
         }
-        return event;
+        // Who asked for an operation is a trusted producer's word (the engine's own doors); anybody else asked for it
+        // itself.
+        return trusted ? event : askedBy(event, identity == null ? null : AuthorizationContext.carried(identity.toCaller()));
+    }
+
+    private static DomainEvent askedBy(DomainEvent event, AuthorizationContext caller) {
+        return switch (event) {
+            case RetryProcessRequested e -> new RetryProcessRequested(e.processId(), caller);
+            case RestartProcessRequested e -> new RestartProcessRequested(e.processId(), caller);
+            case RetryStepExecutionRequested e -> new RetryStepExecutionRequested(e.stepExecutionId(), e.processId(), caller);
+            case CompleteStepManuallyRequested e -> new CompleteStepManuallyRequested(e.processId(), e.stepExecutionId(),
+                    e.outputVariables(), e.reason(), e.requestedBy(), caller);
+            case RetryFromStepRequested e -> new RetryFromStepRequested(e.processId(), e.stepId(), e.reason(),
+                    e.requestedBy(), caller);
+            default -> event;
+        };
     }
 
     /** An envelope header value as Kafka handed it over (bytes, or a String from a header mapper). */

@@ -77,8 +77,16 @@ public interface RemoteTaskTransport extends AutoCloseable {
      * holds (long-polling) tells the engine to end it now, so no task is leased to a request nobody will read. The
      * {@link #receive} in progress then returns, possibly with tasks leased just before. Best effort: an engine that
      * does not know the call (before 2.51) lets the request run to its wait.
+     *
+     * <p>A transport the engine {@link #pushes()} to tells it to push nothing more, and gives back what it was pushed
+     * and nobody has received. It must not wait long for an answer: the worker is on its way out.
      */
     default void deactivate() throws RemoteTransportException {
+    }
+
+    /** Whether the engine sends tasks without being asked each time, so it has to be told that the worker is stopping. */
+    default boolean pushes() {
+        return false;
     }
 
     /**

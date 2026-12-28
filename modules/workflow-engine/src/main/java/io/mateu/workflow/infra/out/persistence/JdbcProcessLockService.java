@@ -106,7 +106,7 @@ public class JdbcProcessLockService implements ProcessLockService {
         jdbcTemplate.execute((ConnectionCallback<Void>) con -> {
             try (var ps = con.prepareStatement("SELECT id FROM process_entity WHERE id = ? FOR UPDATE"
                     + rowLockWait.clause(con, lockTimeoutSeconds))) {
-                ps.setQueryTimeout(lockTimeoutSeconds);
+                ps.setQueryTimeout(rowLockWait.queryTimeout(con, lockTimeoutSeconds));
                 ps.setString(1, processId);
                 try (var rs = ps.executeQuery()) {
                     if (!rs.next()) {

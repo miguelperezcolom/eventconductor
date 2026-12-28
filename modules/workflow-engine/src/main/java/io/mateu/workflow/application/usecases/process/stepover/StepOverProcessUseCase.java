@@ -328,12 +328,15 @@ public class StepOverProcessUseCase {
         // Except while a failed saga is still rolling back: an ERROR process with a compensation to
         // run or in flight is still changing what its locks protect, so it keeps them until the
         // rollback ends (COMPENSATED or COMPENSATION_FAILED, which this same check then releases).
+        // Work a worker still has in hand keeps none: done late, it is undone once the process has
+        // taken them again (waitsForTheLocksToUndoUnder).
         if (endsHoldingNothing(result.getUpdatedProcess().getStatus())
                 && !rollingBack(result.getUpdatedProcess(), stepExecutions)) {
             if (result.getUpdatedProcess().getStatus() == ProcessStatus.ERROR && holdsLocksOnError(process)) {
                 // processLock.holdOnError: the failure waits for an operator with its locks held — the next
                 // process for the key must not run on what this one left half done. Retried or completed by
                 // hand it runs again under them; cancelled, it releases them (CancelProcessUseCase).
+                lockService.leaveQueues(process.getId());
                 lockService.pin(process.getId());
             } else {
                 releaseLocksOf(process.getId());
@@ -834,14 +837,145 @@ public class StepOverProcessUseCase {
         return LockSections.nameOf(step, stepExecution);
     }
 
-    /** A failed process whose saga rollback has a compensation still to run or in flight. */
-    private boolean rollingBack(io.mateu.workflow.domain.aggregates.Process process, List<StepExecution> stepExecutions) {
-        if (process.getStatus() != ProcessStatus.ERROR) {
+    /** A failed process whose rollback has not ended: a compensation to run or in flight, or a child still undoing its work. */
+    private boolean rollingBack(Process process, List<StepExecution> stepExecutions) {
+        return process.getStatus() == ProcessStatus.ERROR
+                && compensationService.decide(process, stepExecutions).outcome() != CompensationService.Outcome.NONE;
+    }
+
+    /** Whether the process has a processLock, or the step is in a section the process was in when it stopped. */
+    private boolean ranUnderALock(String stepId, Process process, List<StepExecution> stepExecutions) {
+        if (processLockOf(process) != null) {
+            return true;
+        }
+        var current = io.mateu.workflow.domain.services.StepExecutions.current(stepExecutions);
+        return LockSections.held(process, current).stream()
+                .anyMatch(lock -> LockSections.workInside(lock, java.util.Set.of(stepId), process, current));
+    }
+
+    private void recordOnce(String what, Process process, String stepExecutionId, String text) {
+        if (logMessageRepository == null) {
+            return;
+        }
+        var id = java.util.UUID.nameUUIDFromBytes(what.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        if (logMessageRepository.findById(id).isEmpty()) {
+            logMessageRepository.save(new io.mateu.workflow.domain.aggregates.LogMessage(id,
+                    io.mateu.workflow.time.EngineClock.now(), process.getId(), stepExecutionId,
+                    io.mateu.workflow.dtos.MessageType.Warning.name(), text, "system"));
+        }
+    }
+
+    private static String labels(List<NamedLock> locks) {
+        return locks.stream().map(lock -> "lock '" + lock.name() + "' on '" + lock.key() + "'")
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** The locks the process had when it stopped, in the order its flow takes them: its processLock, then each LOCK's. */
+    private List<NamedLock> locksToUndoUnder(Process process, List<StepExecution> stepExecutions) {
+        var locks = new java.util.LinkedHashSet<NamedLock>();
+        var processLock = processLockOf(process);
+        if (processLock != null) {
+            locks.add(new NamedLock(processLock.name(), processLock.key(), false));
+        }
+        for (var execution : LockSections.held(process,
+                io.mateu.workflow.domain.services.StepExecutions.current(stepExecutions))) {
+            var step = pojoFromJson(execution.getStepJson(), Step.class);
+            var key = LockSections.keyOf(step, execution, process);
+            if (key != null) {
+                locks.add(new NamedLock(lockName(step, execution), key, false));
+            }
+        }
+        return locks.stream().filter(lock -> lock.key().length() <= lockService.maxKeyLength()).toList();
+    }
+
+    /**
+     * Whether a failed process let go of locks what is left of it has to run under. It can only go on by being picked
+     * up itself, which takes them again first.
+     */
+    public boolean gaveUpItsLocks(Process process, List<StepExecution> stepExecutions) {
+        return process.getStatus() == ProcessStatus.ERROR && !holdsLocksOnError(process)
+                && !locksToUndoUnder(process, stepExecutions).isEmpty();
+    }
+
+    /**
+     * A process about to run from its start again gives back the locks of the sections it is in, and takes them when
+     * its flow gets there: with one in hand while it queued for an earlier one, it could be what the holder of that
+     * one waits for. Its processLock stays.
+     *
+     * @return who got one, to be woken once this process is stored
+     */
+    public List<LockService.Grant> giveBackItsSections(Process process, List<StepExecution> stepExecutions) {
+        var processLock = processLockOf(process);
+        return locksToUndoUnder(process, stepExecutions).stream()
+                .filter(lock -> processLock == null || !lock.name().equals(processLock.name()) || !lock.key().equals(processLock.key()))
+                .map(lock -> lockService.release(lock.name(), lock.key(), process.getId()))
+                .flatMap(java.util.Optional::stream).toList();
+    }
+
+    /**
+     * Before a compensation of a failed process starts: the process has the locks its work was done under. It keeps
+     * them while it rolls back; but one that had ended, or had nothing to undo yet, let them go, and work that was
+     * still at a worker, was cancelled or timed out can be reported done after that. It takes them again, in the order its flow does, so that two
+     * processes never wait for each other; while one is another process's it queues for it, and the rollback goes on
+     * when it is granted ({@link #wake}). A rollback that had ended is under way again meanwhile: ERROR.
+     *
+     * <p>To be called holding the process's own lock.
+     *
+     * @return whether the compensation has to wait
+     */
+    public boolean waitsForTheLocksToUndoUnder(String processId, List<StepExecution> stepExecutions, StepExecution unit) {
+        var process = processRepository.findById(processId).orElseThrow();
+        var ended = process.getStatus() == ProcessStatus.COMPENSATED || process.getStatus() == ProcessStatus.COMPENSATION_FAILED;
+        if (!ended && process.getStatus() != ProcessStatus.ERROR) {
             return false;
         }
-        var outcome = compensationService.decide(process, stepExecutions).outcome();
-        return outcome == CompensationService.Outcome.RUN || outcome == CompensationService.Outcome.RUN_AGAIN
-                || outcome == CompensationService.Outcome.WAITING;
+        var locks = locksToUndoUnder(process, stepExecutions);
+        if (locks.isEmpty() || unit != null && !ranUnderALock(unit.getStepId(), process, stepExecutions)) {
+            return false;
+        }
+        if (ended) {
+            // Before it queues: a step-over of a process that ended drops it from every queue.
+            processRepository.save(process.withStatus(ProcessStatus.ERROR));
+        }
+        for (var lock : locks) {
+            if (lockService.acquire(lock.name(), lock.key(), processId, null) != LockService.Outcome.ACQUIRED) {
+                recordOnce("undoes-under:" + lock.name() + ":" + lock.key() + ":" + (unit == null ? processId : unit.getId()),
+                        process, unit == null ? null : unit.getId(), "The rollback waits for " + labels(List.of(lock))
+                                + ", which another process has now, before it undoes what this process did under it.");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * {@link #handle}, and the rollback of a failed process too, which a step-over does not move: it may be waiting
+     * for the lock the process has just been given.
+     */
+    public void goOn(String processId) {
+        self.getObject().handle(new StepOverProcessCommand(processId));
+        ProcessLockService.runExclusivelyOrThrow(processLockService, processId, () -> {
+            var stepExecutions = stepExecutionRepository.findByProcessId(processId);
+            var decision = undoingToStart(processId, stepExecutions);
+            if (decision == null) {
+                return;
+            }
+            // The rollback moves on the status changes of the process's steps.
+            var any = decision.units().isEmpty() ? decision.next() : decision.units().get(0);
+            any.announceStatusAgain();
+            stepExecutionRepository.save(any);
+        });
+    }
+
+    /** The compensation a failed process has still to start; null when there is none, or one is in flight. */
+    private CompensationService.Decision undoingToStart(String processId, List<StepExecution> stepExecutions) {
+        var process = processRepository.findById(processId).orElse(null);
+        if (process == null || process.getStatus() != ProcessStatus.ERROR) {
+            return null;
+        }
+        var decision = compensationService.decide(process, stepExecutions);
+        return decision.outcome() == CompensationService.Outcome.RUN
+                || decision.outcome() == CompensationService.Outcome.RUN_AGAIN ? decision : null;
     }
 
     /** The statuses a process never leaves on its own: it holds no lock in any of them. */
@@ -893,6 +1027,13 @@ public class StepOverProcessUseCase {
             return; // the lock is its own already; it goes on when its key is back (see ExpireLockLeasesUseCase)
         }
         var grant = granted;
+        if (grant.stepExecutionId() != null && rollbackWaitsFor(grant)) {
+            // It queued with a LOCK step, and has begun to roll back since: the queue has a process once, so the
+            // rollback, which waits for the same lock, is given it under the name of that step.
+            goOn(grant.processId());
+            lockService.woken(granted);
+            return;
+        }
         if (grant.stepExecutionId() != null && noLongerWaits(grant)) {
             // The step was cancelled while it queued (its group failed, another branch won): the lock goes to
             // another step of its process that waits for it, or on to the next waiter — never to nobody.
@@ -916,8 +1057,8 @@ public class StepOverProcessUseCase {
                     "Lock '" + grant.lockName() + "' on '" + grant.lockKey() + "' " + how,
                     StepExecutionStatus.COMPLETED));
         } else {
-            // Process-level waiter: step it over so its gate re-acquires (now the holder) and runs.
-            self.getObject().handle(new StepOverProcessCommand(grant.processId()));
+            // Process-level waiter: step it over so its gate re-acquires (now the holder) and runs, or its rollback does.
+            goOn(grant.processId());
         }
         // As it was granted: that is what the store remembers, also when another step of the process took it.
         lockService.woken(granted);
@@ -933,19 +1074,47 @@ public class StepOverProcessUseCase {
 
     /**
      * Whether a process that holds a lock may not have been told that it was given it: it has a LOCK step parked,
-     * or it runs under a {@code processLock}, whose queue leaves no trace in the process. Stepping over one that
-     * did know changes nothing.
+     * it runs under a {@code processLock}, whose queue leaves no trace in the process, or its rollback has a
+     * compensation to start. Moving one that did know ({@link #goOn}) changes nothing.
      */
     public boolean mayNotKnowItHasItsLock(String processId) {
         if (cannotBeOpened(processId)) {
             return false;
         }
-        return stepExecutionRepository.findByProcessId(processId).stream()
-                        .anyMatch(se -> StepExecutionStatus.WAITING_ON_LOCK.equals(se.getStatus()))
+        var stepExecutions = stepExecutionRepository.findByProcessId(processId);
+        return stepExecutions.stream().anyMatch(se -> StepExecutionStatus.WAITING_ON_LOCK.equals(se.getStatus()))
+                || undoingToStart(processId, stepExecutions) != null
                 || processRepository.findById(processId)
                         .filter(process -> process.getStatus() == ProcessStatus.PENDING
                                 || process.getStatus() == ProcessStatus.RUNNING)
                         .map(process -> processLockOf(process) != null).orElse(false);
+    }
+
+    /**
+     * Whether a failed process has a compensation to start, and this lock is the one it waits for: it has those that
+     * its flow takes before. Given one it is to take later, or not at all, it lets it go: with that one in hand while
+     * it waits for an earlier one, it could be what the holder of that one waits for.
+     */
+    private boolean rollbackWaitsFor(LockService.Grant grant) {
+        var stepExecutions = stepExecutionRepository.findByProcessId(grant.processId());
+        var decision = undoingToStart(grant.processId(), stepExecutions);
+        if (decision == null) {
+            return false;
+        }
+        var process = processRepository.findById(grant.processId()).orElseThrow();
+        if (!decision.units().isEmpty() && !ranUnderALock(decision.units().get(0).getStepId(), process, stepExecutions)) {
+            return false;
+        }
+        var held = lockService.heldBy(grant.processId());
+        for (var lock : locksToUndoUnder(process, stepExecutions)) {
+            if (lock.name().equals(grant.lockName()) && lock.key().equals(grant.lockKey())) {
+                return true;
+            }
+            if (!held.contains(new LockService.Held(lock.name(), lock.key()))) {
+                return false;
+            }
+        }
+        return false;
     }
 
     /** Whether the step a lock was granted to ended, or was reset, without it. A completed one already took it. */

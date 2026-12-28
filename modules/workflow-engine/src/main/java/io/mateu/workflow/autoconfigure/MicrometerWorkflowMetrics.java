@@ -43,6 +43,8 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
     public static final String OPEN_INCIDENTS = "eventconductor.incidents.open";
     public static final String PROCESSES_RUNNING = "eventconductor.process.running";
     public static final String OUTBOX_PENDING = "eventconductor.outbox.pending";
+    public static final String OUTBOX_WAITING_FOR_KEY = "eventconductor.outbox.waiting.for.key";
+    public static final String OUTBOX_WAITING_FOR_KEY_AGE = "eventconductor.outbox.waiting.for.key.age";
     /** Event triggers that can fire, by {@code origin} (definition, events_file). */
     public static final String EVENT_TRIGGERS = "eventconductor.events.triggers";
 

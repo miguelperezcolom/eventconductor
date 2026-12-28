@@ -8,6 +8,7 @@ import io.mateu.workflow.domain.FormExecutionStatus;
 import io.mateu.workflow.domain.TaskCaller;
 import io.mateu.workflow.domain.TaskPage;
 import io.mateu.workflow.domain.TaskQuery;
+import io.mateu.workflow.infra.out.shared.TaskSealing;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
@@ -23,6 +24,14 @@ public class InMemoryFormExecutionRepository implements FormExecutionRepository 
 
     private final ConcurrentHashMap<String, FormExecution> store = new ConcurrentHashMap<>();
 
+    /** Nothing is stored sealed here; what the engine sent sealed is opened for the form. */
+    private io.mateu.workflow.crypto.VariableEncryption encryption = io.mateu.workflow.crypto.VariableEncryption.DISABLED;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void encryption(io.mateu.workflow.crypto.VariableEncryption encryption) {
+        this.encryption = encryption == null ? io.mateu.workflow.crypto.VariableEncryption.DISABLED : encryption;
+    }
+
     @Override
     public Optional<FormExecution> findById(String id) {
         return Optional.ofNullable(store.get(id));
@@ -30,8 +39,13 @@ public class InMemoryFormExecutionRepository implements FormExecutionRepository 
 
     @Override
     public String save(FormExecution execution) {
-        store.put(execution.id(), execution);
+        store.put(execution.id(), TaskSealing.open(execution, encryption));
         return execution.id();
+    }
+
+    @Override
+    public boolean create(FormExecution task) {
+        return store.putIfAbsent(task.id(), TaskSealing.open(task, encryption)) == null;
     }
 
     @Override

@@ -38,6 +38,60 @@ class CreateTaskUseCaseTest {
         return captor.getValue();
     }
 
+    @org.junit.jupiter.api.BeforeEach
+    void theStoreCreatesByLookingAndSaving() {
+        org.mockito.Mockito.lenient().when(formExecutionRepository.create(any())).thenCallRealMethod();
+    }
+
+    /** The outbox and the broker deliver at least once: the same request again opens no second task. */
+    @Test
+    void aRequestThatArrivesAgainOpensNoSecondTaskAndARetryDoes() {
+        var store = new io.mateu.workflow.infra.out.memory.InMemoryFormExecutionRepository();
+        var create = new CreateTaskUseCase(store, formsMetrics, humanTaskEvents);
+        var first = new CreateTaskCommand("se-1", "p-1", "wd-1", "s1", "form-1", List.of(), null, 1);
+
+        create.handle(first);
+        create.handle(first);
+        assertThat(store.findAll()).hasSize(1);
+
+        // Answered or cancelled, it is still the task of that attempt, and it stays as it is.
+        store.update(store.findAll().getFirst().id(), task -> task.withStatus(FormExecutionStatus.COMPLETED));
+        create.handle(first);
+        assertThat(store.findAll()).singleElement().extracting(FormExecution::status).isEqualTo(FormExecutionStatus.COMPLETED);
+        verify(humanTaskEvents, org.mockito.Mockito.times(1)).changed(any(), eq(HumanTaskChanged.CREATED));
+
+        // The step ran again: another attempt, another task. And another step has its own.
+        create.handle(new CreateTaskCommand("se-1", "p-1", "wd-1", "s1", "form-1", List.of(), null, 2));
+        create.handle(new CreateTaskCommand("se-2", "p-1", "wd-1", "s2", "form-1", List.of(), null, 1));
+        assertThat(store.findAll()).hasSize(3);
+    }
+
+    /** One opened by an earlier version, under an id of its own, is found by what it is for. */
+    @Test
+    void aRequestWhoseTaskAnEarlierVersionOpenedOpensNoOther() {
+        var store = new io.mateu.workflow.infra.out.memory.InMemoryFormExecutionRepository();
+        store.save(FormExecution.builder().id("random").formId("form-1").stepExecutionId("se-1").attempt(1)
+                .status(FormExecutionStatus.PENDING).build());
+
+        new CreateTaskUseCase(store, formsMetrics, humanTaskEvents)
+                .handle(new CreateTaskCommand("se-1", "p-1", "wd-1", "s1", "form-1", List.of(), null, 1));
+
+        assertThat(store.findAll()).extracting(FormExecution::id).containsExactly("random");
+    }
+
+    /** An engine that does not say which attempt it is could be asking for a retry: each request has its task, as before. */
+    @Test
+    void withoutAnAttemptEachRequestOpensItsTask() {
+        var store = new io.mateu.workflow.infra.out.memory.InMemoryFormExecutionRepository();
+        var create = new CreateTaskUseCase(store, formsMetrics, humanTaskEvents);
+        var request = new CreateTaskCommand("se-1", "p-1", "wd-1", "s1", "form-1", List.of());
+
+        create.handle(request);
+        create.handle(request);
+
+        assertThat(store.findAll()).hasSize(2);
+    }
+
     @Test
     void createsFormExecutionWithPendingStatus() {
         // CreateTaskCommand(stepExecutionId, processId, workflowDefinitionId, stepId, formId, variables)

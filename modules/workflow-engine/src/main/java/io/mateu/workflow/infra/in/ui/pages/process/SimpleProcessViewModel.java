@@ -709,6 +709,21 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> gate.authorizeCommand(id, operation, caller));
     }
 
+    /** A child whose parent does not go on with it is not asked for: the engine would leave it as it is. */
+    private void refusePickUpNotApplied(String operation) {
+        var gate = processOperations == null ? null : processOperations.getIfAvailable();
+        if (gate != null) {
+            var caller = caller();
+            io.mateu.workflow.infra.in.ui.ConsoleRefusals.shownWhyNot(() -> gate.refusePickUpNotApplied(id, null, operation, caller));
+        }
+    }
+
+    /** Who is at the console, as the request carries them. */
+    private io.mateu.workflow.security.AuthorizationContext asking() {
+        var gate = processOperations == null ? null : processOperations.getIfAvailable();
+        return gate == null ? null : gate.asking(id, caller());
+    }
+
     private io.mateu.workflow.security.AuthorizationContext caller() {
         var resolver = callers == null ? null : callers.getIfAvailable();
         return resolver == null ? null : resolver.current();
@@ -769,10 +784,11 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Action
     public Object retryProcess(HttpRequest httpRequest) {
         authorize("retry");
+        refusePickUpNotApplied("retry");
         // Requested, not performed here: like cancel/pause/resume, the retry runs on the pod that
         // owns the process, so an operator can re-drive a failed process from its detail view
         // without dropping to the cross-process Steps page.
-        commandDispatcher.dispatch(new RetryProcessRequested(id));
+        commandDispatcher.dispatch(new RetryProcessRequested(id, asking()));
         return redrawn(httpRequest);
     }
 
@@ -788,7 +804,8 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                     + "succeeded. Continue?")
     public Object restartProcess(HttpRequest httpRequest) {
         authorize("restart");
-        commandDispatcher.dispatch(new RestartProcessRequested(id));
+        refusePickUpNotApplied("restart");
+        commandDispatcher.dispatch(new RestartProcessRequested(id, asking()));
         return redrawn(httpRequest);
     }
 

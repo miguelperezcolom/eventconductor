@@ -109,6 +109,11 @@ The engine contributes the `outbox`, `upstream`, `downstream`, `dead-letter` and
 { "type": "restart-process-requested",      "processId": "process-uuid" }
 { "type": "retry-process-requested",        "processId": "process-uuid" }
 { "type": "retry-step-execution-requested", "processId": "process-uuid", "stepExecutionId": "exec-uuid" }
+// restart, retry, step retry, complete-step and retry-from-step take an optional "caller", who asks:
+//   "caller": {"subject": "alice", "roles": ["ops"], "scopes": []}
+// With namespaces or flow authorization on, a child process whose parent would go on with it is only
+// picked up for a caller who may operate that parent. The engine sends it only then: with either of them on,
+// and for a process that has a parent (or that is on another shard).
 
 // Manual operations (admin, audited — see Operating running processes)
 { "type": "set-process-variables-requested", "processId": "process-uuid",
@@ -193,7 +198,7 @@ retryable (parked on `dead-letter`).
 
 ## dead-letter
 
-**Purpose:** Where an event the engine can never process is parked — one that is itself defective, or a record that could not even be read. The payload is the original event (or, for an unreadable record, its original bytes), untouched; the failure travels in headers — `x-dead-letter-source` (where it came from), `x-dead-letter-reason`, `x-dead-letter-message`, plus `x-dead-letter-process` for a readable event (which also keeps its process partition key) or `x-dead-letter-unreadable: true`. A dead letter too large for this topic is replaced by an outline of it with `x-dead-letter-truncated: true`: it says what arrived and why it failed, and cannot be replayed; the original is on the topic it came from for as long as that keeps it. Replaying a dead letter is republishing it on the destination its `x-dead-letter-source` names. An event sealed with an encryption key the engine does not have is parked here too, still sealed: replay it once the key is configured.
+**Purpose:** Where an event the engine can never process is parked — one that is itself defective, or a record that could not even be read. The payload is the original event (or, for an unreadable record, its original bytes), untouched; the failure travels in headers — `x-dead-letter-source` (where it came from), `x-dead-letter-reason`, `x-dead-letter-message`, plus `x-dead-letter-process` for a readable event (which also keeps its process partition key) or `x-dead-letter-unreadable: true`. A dead letter too large for this topic is replaced by an outline of it with `x-dead-letter-truncated: true`: it says what arrived and why it failed, and cannot be replayed; the original is on the topic it came from for as long as that keeps it. Replaying a dead letter is republishing it on the destination its `x-dead-letter-source` names. An event for a process that cannot be opened, because its encryption key is missing, is not parked here: it [waits for the key](/guides/sensitive-data-and-encryption/#when-a-key-is-missing) and goes on by itself (up to 2.60.0 it was parked). One that is itself sealed with a missing key is parked at once, still sealed, unless its process needs a missing key too: replay it once the key is configured.
 
 **Published by:** Orchestrator
 
@@ -217,7 +222,7 @@ retryable (parked on `dead-letter`).
 
 ## Redelivery and offsets
 
-Every EventConductor consumer commits a record's offset only once it has been processed, or deliberately parked on [`dead-letter`](#dead-letter). A retryable failure (an optimistic-lock conflict between two consumers writing one process, a deadlock, the database or broker away) is redelivered with exponential back-off and no limit; the engine's batch consumers name the record they failed on, so the records before it are committed and the rest are redelivered from it. Nothing is discarded. Settings: [Consumer redelivery](/reference/configuration/#consumer-redelivery-workflowconsumerretry).
+Every EventConductor consumer commits a record's offset only once it has been processed, stored to [wait for its encryption key](/guides/sensitive-data-and-encryption/#when-a-key-is-missing), or deliberately parked on [`dead-letter`](#dead-letter). A retryable failure (an optimistic-lock conflict between two consumers writing one process, a deadlock, the database or broker away) is redelivered with exponential back-off and no limit; the engine's batch consumers name the record they failed on, so the records before it are committed and the rest are redelivered from it. Nothing is discarded, except a check of a deadline whose process waits for its key: the engine asks for it again with its next scan. The task consumers of `worker-kafka` and of the rules worker commit each task when it is done, so a worker that dies repeats at most the one each consumer thread had in hand. Settings: [Consumer redelivery](/reference/configuration/#consumer-redelivery-workflowconsumerretry).
 
 Up to and including 2.32.0, the engine's batch consumers ran with Spring Kafka's default batch error handler, which retried a failed batch nine times with no pause and then discarded it (`FallbackBatchErrorHandler: Records discarded: …`), and record consumers (the `worker-kafka` task consumer) gave up after the binder's `max-attempts` (3). See [Reliability](/guides/reliability/#a-retryable-failure-is-redelivered-not-discarded).
 

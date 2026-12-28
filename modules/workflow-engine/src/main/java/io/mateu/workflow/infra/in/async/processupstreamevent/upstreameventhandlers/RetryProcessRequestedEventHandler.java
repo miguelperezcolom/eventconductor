@@ -25,6 +25,6 @@ public class RetryProcessRequestedEventHandler implements DomainEventHandler<Ret
 
     @Override
     public void handle(RetryProcessRequested e) {
-        useCase.handle(new RetryProcessCommand(e.processId()));
+        useCase.handle(new RetryProcessCommand(e.processId(), e.caller()));
     }
 }

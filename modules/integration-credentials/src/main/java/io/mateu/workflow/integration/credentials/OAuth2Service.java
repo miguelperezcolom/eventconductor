@@ -552,6 +552,13 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
             tokens = endpoint.refresh(app, client, refreshToken);
         } catch (OAuth2TokenEndpoint.Refused refused) {
             if (refused.permanent()) {
+                var current = credentials.repository().find(name);
+                if (!current.map(CredentialRepository.Stored::secrets).equals(Optional.of(stored.secrets()))
+                        || !client.equals(currentClient(app.name()))) {
+                    // Not what was refused: the app's client was changed meanwhile, or a node of 2.60.0 or earlier,
+                    // which takes no lock on MongoDB, refreshed the credential.
+                    return refreshLocked(current);
+                }
                 return needsReauth(stored, "the provider refused its refresh token: " + refused.getMessage());
             }
             var expiresAt = expiresAt(secrets);
@@ -579,6 +586,14 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
         credentials.recordAudit(name, "refreshed", "system", rotated ? "refresh token rotated" : null);
         log.debug("Credential '{}' refreshed{}", name, rotated ? " (refresh token rotated)" : "");
         return RefreshOutcome.ok(bearer(updated, renewed), rotated ? "rotated" : "refreshed");
+    }
+
+    private OAuth2TokenEndpoint.Client currentClient(String app) {
+        try {
+            return client(getApp(app));
+        } catch (CredentialException gone) {
+            return null;
+        }
     }
 
     private RefreshOutcome needsReauth(CredentialRepository.Stored stored, String reason) {

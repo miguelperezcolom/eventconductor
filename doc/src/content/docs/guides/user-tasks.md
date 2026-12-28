@@ -93,6 +93,17 @@ Click on a pending task, fill the form fields, and click Submit.
 ### Programmatically
 
 Over HTTP, `POST /forms/api/tasks/{id}/complete` with `{"values": {...}}`, as the person who holds the task.
+
+Each answer becomes a process variable, and the same one whether it is given over HTTP or in the console:
+
+| Answer | Variable |
+|---|---|
+| a text | the text |
+| a number: `12345678.90`, `0.0005` | its digits, never with an exponent: `12345678.90`, `0.0005`. Over HTTP they are the ones that were sent; the console's number fields go through the browser, which keeps some 15 significant digits and no trailing zeros. For more than that use a text field |
+| a list: `["VIP", "Sea view, balcony"]` | the list as JSON, which a [`forEach`](/guides/loops-and-multi-instance/#foreach--once-per-item) reads |
+| `null`, for a field that opened with a value of the process | an empty text: the field was emptied. For any other field, `null` is no answer, and the variable is not touched |
+
+**A task is submitted once.** Of two submissions at the same time with different answers, two tabs for instance, the first is the one the process gets and the one the task keeps, and the other is answered 409. If a node stops in the middle of a submission, the task stays open with those answers, and submitting it again closes it with them. Answers that an open task holds for any other reason, a draft your application saved for instance, are only what the form opens with: the ones the person submits replace them.
 In code, through `CompleteTaskUseCase` (this stores the values, marks the execution `COMPLETED` and
 notifies the orchestrator with a `TaskStatusChanged` event) — `handle(command, caller)` to act for a
 person (only the holder may), `handle(command)` for trusted code:

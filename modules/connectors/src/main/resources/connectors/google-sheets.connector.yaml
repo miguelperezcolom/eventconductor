@@ -36,7 +36,7 @@ operations:
       updatedRows: { type: integer, from: "body.updates.updatedRows" }
     # Appending is not idempotent: a 5xx or a lost answer may have appended already, so it is not retried blindly
     # (it becomes an incident to look at). A 429 was refused before anything was written: retried.
-    retryOn: []
+    retryOn: [connect]
     errors:
       quota_exceeded: { when: "status == 429", retryable: true }
       invalid_range: { when: "status == 400" }

@@ -1,0 +1,23 @@
+id: order-review
+name: Order review
+description: Amounts, a list, a long note.
+fields:
+  - id: price
+    label: Price
+    dataType: number
+  - id: qty
+    label: Quantity
+    dataType: integer
+  - id: tags
+    label: Tags
+    dataType: array
+    stereotype: listBox
+    options:
+      - value: VIP
+      - value: "Sea view, balcony"
+  - id: note
+    label: Note
+    dataType: string
+  - id: coupon
+    label: Coupon
+    dataType: string

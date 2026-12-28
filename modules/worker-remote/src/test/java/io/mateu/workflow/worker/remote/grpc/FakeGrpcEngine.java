@@ -1,8 +1,11 @@
 package io.mateu.workflow.worker.remote.grpc;
 
+import io.grpc.Grpc;
+import io.grpc.InsecureServerCredentials;
 import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
 import io.grpc.Server;
+import io.grpc.ServerBuilder;
 import io.grpc.ServerCall;
 import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptor;
@@ -40,11 +43,21 @@ final class FakeGrpcEngine implements AutoCloseable {
     private final Server server;
 
     FakeGrpcEngine(boolean withService) throws Exception {
-        var builder = InProcessServerBuilder.forName(name);
+        this(withService, false);
+    }
+
+    /** {@code network}: on a free port ({@link #port()}) instead of in this process. */
+    FakeGrpcEngine(boolean withService, boolean network) throws Exception {
+        ServerBuilder<?> builder = network ? Grpc.newServerBuilderForPort(0, InsecureServerCredentials.create())
+                : InProcessServerBuilder.forName(name);
         if (withService) {
             builder.addService(ServerInterceptors.intercept(new Service(), new Keys()));
         }
         server = builder.build().start();
+    }
+
+    int port() {
+        return server.getPort();
     }
 
     ManagedChannel channel() {

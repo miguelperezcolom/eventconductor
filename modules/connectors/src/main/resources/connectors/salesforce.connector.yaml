@@ -39,7 +39,7 @@ operations:
       recordId: { type: string, from: "body.id", description: "The 18-character id" }
     # Not idempotent: a 5xx or a lost answer may have created the record, so it is not retried blindly (use
     # sobjects.upsert with an external id to make creation repeatable).
-    retryOn: []
+    retryOn: [connect]
     errors:
       duplicates_detected: { when: "status == 400 && body[0].errorCode == 'DUPLICATES_DETECTED'" }
       invalid_record: { when: "status == 400" }

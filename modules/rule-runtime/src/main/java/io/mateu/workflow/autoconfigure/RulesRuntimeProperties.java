@@ -1,5 +1,6 @@
 package io.mateu.workflow.autoconfigure;
 
+import io.mateu.workflow.infra.out.rest.RestRuleSource;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
@@ -53,6 +54,44 @@ public class RulesRuntimeProperties {
         private String url;
         /** host:port of the catalog's gRPC server, e.g. localhost:9090 */
         private String grpcTarget;
+        /** User for the catalog's REST API, when it asks for one (HTTP Basic). */
+        private String username;
+        /** Password of {@link #username}. */
+        private String password;
+        /** Bearer token for the catalog's REST API, instead of a user and password. */
+        private String token;
+
+        public String getUsername() {
+            return username;
+        }
+
+        public void setUsername(String username) {
+            this.username = username;
+        }
+
+        public String getPassword() {
+            return password;
+        }
+
+        public void setPassword(String password) {
+            this.password = password;
+        }
+
+        public String getToken() {
+            return token;
+        }
+
+        public void setToken(String token) {
+            this.token = token;
+        }
+
+        /** The {@code Authorization} header they make; null when none is set. */
+        String authorization() {
+            if (token != null && !token.isBlank()) {
+                return RestRuleSource.bearer(token);
+            }
+            return username == null || username.isBlank() ? null : RestRuleSource.basic(username, password);
+        }
 
         public String getUrl() {
             return url;

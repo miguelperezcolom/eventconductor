@@ -24,7 +24,7 @@ import java.util.Map;
  *       {@code producer-properties.*};</li>
  *   <li>{@code workflow.webhooks.kafka.properties.*};</li>
  *   <li>what the producer needs to work — brokers, byte-array serializers, {@code acks=all}, idempotence,
- *       no transactions — which nothing overrides.</li>
+ *       no transactions, {@code max.block.ms} within {@code send-timeout} — which nothing overrides.</li>
  * </ol>
  */
 final class WebhookKafkaConfig {
@@ -49,7 +49,18 @@ final class WebhookKafkaConfig {
         config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class);
         config.put(ProducerConfig.ACKS_CONFIG, "all");
         config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+        config.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, maxBlock(config.get(ProducerConfig.MAX_BLOCK_MS_CONFIG),
+                properties.getKafka().getSendTimeout().toMillis()));
         return config;
+    }
+
+    /** With Kafka down the send itself waits this long (60 s by default): never past {@code send-timeout}. */
+    private static long maxBlock(Object configured, long sendTimeout) {
+        try {
+            return configured == null ? sendTimeout : Math.min(sendTimeout, Long.parseLong(configured.toString().trim()));
+        } catch (NumberFormatException e) {
+            return sendTimeout;
+        }
     }
 
     /** The gateway's own brokers, else the binder's, else Spring Kafka's. */

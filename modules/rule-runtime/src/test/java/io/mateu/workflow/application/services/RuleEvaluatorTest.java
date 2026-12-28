@@ -66,4 +66,21 @@ class RuleEvaluatorTest {
                 .containsEntry("out", 1);
         assertThatThrownBy(() -> evaluator.evaluate("r", Map.of())).isInstanceOf(IllegalStateException.class);
     }
+
+    /** What the guide says of amounts: whole numbers divide whole, and how to write it so that they do not. */
+    @Test
+    void aDivisionOfWholeNumbersIsWholeUnlessTheExpressionSaysOtherwise() {
+        var expressions = new RuleExpressionEvaluator();
+        java.util.function.BiFunction<String, String, String> of = (expression, amount) -> FactCoercer.asVariableValue(
+                expressions.eval(expression, new FactCoercer().toFacts(java.util.List.of(new io.mateu.workflow.dtos.Variable("amount", amount)))));
+
+        org.assertj.core.api.Assertions.assertThat(of.apply("amount / 100 * 21", "150")).isEqualTo("21");
+        org.assertj.core.api.Assertions.assertThat(of.apply("amount * 21 / 100", "150")).isEqualTo("31");
+        for (var amount : java.util.List.of("150", "150.00")) {
+            for (var written : java.util.List.of("amount * 0.21", "amount / 100.0 * 21", "amount * 21 / 100.0")) {
+                org.assertj.core.api.Assertions.assertThat(new java.math.BigDecimal(of.apply(written, amount)))
+                        .as(written + " with " + amount).isEqualByComparingTo("31.5");
+            }
+        }
+    }
 }

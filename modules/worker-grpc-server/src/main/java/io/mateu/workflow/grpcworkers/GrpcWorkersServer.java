@@ -45,6 +45,11 @@ public class GrpcWorkersServer implements SmartLifecycle {
                 .maxInboundMessageSize((int) Math.min(Integer.MAX_VALUE, properties.getMaxInboundMessageSize().toBytes()))
                 .permitKeepAliveTime(properties.getPermitKeepAliveTime().toMillis(), TimeUnit.MILLISECONDS)
                 .permitKeepAliveWithoutCalls(true);
+        if (properties.pings()) {
+            // Netty's own default is two hours: a worker lost without closing its connection kept being given tasks.
+            builder.keepAliveTime(properties.getKeepAliveTime().toMillis(), TimeUnit.MILLISECONDS)
+                    .keepAliveTimeout(properties.getKeepAliveTimeout().toMillis(), TimeUnit.MILLISECONDS);
+        }
         try {
             server = builder.build().start();
         } catch (IOException e) {

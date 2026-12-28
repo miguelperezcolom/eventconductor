@@ -210,7 +210,8 @@ How it behaves:
   loses the engine and when it reaches it again; a reply the engine cannot take (`503`, a network error) is
   retried while the lease is kept alive, and one that never gets through is left to the lease, which expires and
   redelivers the task. Delivery is at least once: make handlers idempotent.
-- **Shutdown.** Stopping the application stops asking for tasks, lets running ones finish for `shutdown-grace`
+- **Shutdown.** Stopping the application stops asking for tasks (an engine that does not answer holds this up for
+  less than 10 seconds, however many tasks it had sent), lets running ones finish for `shutdown-grace`
   (still heartbeating them and sending their replies), then interrupts the rest without reporting anything for
   them — their leases expire and another worker gets them, without spending a retry.
 - **Sensitive variables** arrive sealed, as to a Kafka worker: with the engine's keys
@@ -251,9 +252,12 @@ HTTP (long-poll, SSE or gRPC delivery); non-Java workers use their own SDK — [
   `string` attribute holding `12E45` arrives as `"12E45"` — see
   [binding variables](/reference/task-contracts/#binding-variables).
 - **Commit semantics (Kafka): at least once.** The handler runs, and its reply is published
-  synchronously, on the listener thread; the binder commits the task's offset only after that
-  returns. A crash before the reply is out leaves the offset uncommitted and the task is
-  redelivered — handlers must be idempotent. A reply the broker still refuses after the runtime's
+  synchronously, on the listener thread; the task's offset is committed after that, before the
+  next task starts. A crash before the commit leaves the task to be redelivered — handlers must be
+  idempotent —, and at most the one each consumer thread had in hand: those it had finished are not
+  repeated (up to 2.60.0, every one finished since the last poll was). The rules worker does the same.
+  It costs one round trip to the broker per task, which shows only with tasks of a millisecond or
+  so; `eventconductor.worker.consumer.ack-mode=BATCH` goes back to one commit per poll. A reply the broker still refuses after the runtime's
   own retries is rethrown, and the task is redelivered with exponential back-off, without limit,
   until the reply goes out (`eventconductor.worker.consumer.retry.*`, see
   [Consumer redelivery](/reference/configuration/#consumer-redelivery-workflowconsumerretry)). Tasks run one at a time per consumer thread: raise

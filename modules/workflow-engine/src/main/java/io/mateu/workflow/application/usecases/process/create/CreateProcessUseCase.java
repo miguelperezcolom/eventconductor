@@ -610,8 +610,11 @@ public class CreateProcessUseCase {
             }
             return command;
         }
-        // Still in flight, or failed and still rolling back: ERROR is not that child's end.
-        var live = children.stream().filter(child -> !ChildProcesses.hasEnded(child, stepExecutionRepository)).findFirst();
+        // Still in flight, or failed and still rolling back: ERROR is not that child's end. An earlier child that
+        // undoes something it was told late is history to the step, which would never hear of its end.
+        var last = children.get(children.size() - 1);
+        var live = children.stream().filter(child -> child == last
+                ? !ChildProcesses.hasEnded(child, stepExecutionRepository) : !ChildProcesses.isFinished(child)).findFirst();
         if (live.isPresent()) {
             log.info("PROCESS step execution {} already has child process {} in flight — not starting another",
                     parentStepExecutionId, live.get().getId());
@@ -622,7 +625,6 @@ public class CreateProcessUseCase {
                     command.businessKey());
             return null;
         }
-        var last = children.get(children.size() - 1);
         var parentNotifier = notifyParentStepService == null ? null : notifyParentStepService.getIfAvailable();
         if (parentNotifier != null && last.getFinished() != null && parentStep.getStartedAt() != null
                 && last.getFinished().isAfter(parentStep.getStartedAt())) {

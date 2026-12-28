@@ -61,7 +61,7 @@ operations:
       messageId: { type: string, from: "headers['x-message-id']", description: "SendGrid's id; Event Webhook events carry it as sg_message_id" }
     # Not idempotent (mail/send takes no idempotency key): after a 5xx or a lost answer the e-mail may have gone,
     # so it is not retried blindly (it becomes an incident to look at). A 429 was refused: retried.
-    retryOn: []
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       invalid_recipient: { when: "status == 400 && body.errors[0].field =^ 'personalizations.0.to'" }

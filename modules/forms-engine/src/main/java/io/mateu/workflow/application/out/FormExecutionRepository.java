@@ -21,6 +21,21 @@ public interface FormExecutionRepository extends CrudStore<FormExecution> {
     }
 
     /**
+     * Stores a new task unless there is one with its id already, which is left as it is — atomically: of two
+     * nodes storing the same task at once, one does.
+     *
+     * @return whether this call stored it
+     */
+    default boolean create(FormExecution task) {
+        // For a store that offers nothing better: look, then write.
+        if (findById(task.id()).isPresent()) {
+            return false;
+        }
+        save(task);
+        return true;
+    }
+
+    /**
      * One page of the tasks {@code query} asks for that {@code caller} may see (see
      * {@code TaskVisibility}), narrowed to {@code permittedFormIds} when that is not null — the forms
      * the caller's roles and scopes allow (null: no such restriction; empty: none at all).

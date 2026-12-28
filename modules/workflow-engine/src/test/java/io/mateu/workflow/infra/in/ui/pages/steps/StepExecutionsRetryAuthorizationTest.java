@@ -72,6 +72,19 @@ class StepExecutionsRetryAuthorizationTest {
         verifyNoInteractions(upstream);
     }
 
+    /** A child that is not picked up is told of, and the other steps are retried all the same. */
+    @Test
+    void aStepOfAChildItsParentDoesNotGoOnWithDoesNotHoldTheOthersBack() {
+        stored("step-child", "child");
+        doThrow(new ProcessOperationsService.ProcessStateConflictException("child", "retry a step of",
+                io.mateu.workflow.domain.aggregates.ProcessStatus.ERROR, "its parent gave up its lock: retry the parent"))
+                .when(gate).refusePickUpNotApplied(eq("child"), eq("step-child"), any(), any());
+        assertThatThrownBy(() -> page.retry(List.of(row("step-child", "child"), row("step-mine", "mine"))))
+                .isInstanceOf(UserFacingException.class).hasMessageContaining("retry the parent");
+        verify(upstream).publish(new RetryStepExecutionRequested("step-mine", "mine"));
+        org.mockito.Mockito.verifyNoMoreInteractions(upstream);
+    }
+
     @Test
     void aStepNobodyKnowsRequestsNothing() {
         page.retry(List.of(row("step-gone", "mine")));

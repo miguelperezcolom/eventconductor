@@ -1,6 +1,7 @@
 package io.mateu.workflow.webhook;
 
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.errors.RecordTooLargeException;
 import org.apache.kafka.common.header.internals.RecordHeader;
 import org.springframework.kafka.core.KafkaTemplate;
 
@@ -12,9 +13,12 @@ import java.util.concurrent.TimeUnit;
  * Writes the event on the destination's topic as a binary-mode CloudEvent — the attributes as
  * {@code ce_*} headers, the payload as the value, the key as the record key — exactly what the
  * engine's {@code PUBLISH_EVENT} writes and its inbound consumer reads. The send is awaited, so the
- * sender's 2xx means the broker has it.
+ * sender's 2xx means the broker has it. A record larger than Kafka takes is a {@code 413}: it would be refused again.
  */
 public class KafkaWebhookPublisher implements WebhookPublisher {
+
+    private static final org.apache.commons.logging.Log log =
+            org.apache.commons.logging.LogFactory.getLog(KafkaWebhookPublisher.class);
 
     private final KafkaTemplate<byte[], byte[]> template;
     private final WebhookDestinationsProperties destinations;
@@ -34,11 +38,31 @@ public class KafkaWebhookPublisher implements WebhookPublisher {
             throw new WebhookRejectedException(500, "Destination '" + destination + "' has no topic configured"
                     + " (workflow.events.destinations." + destination + ".topic).");
         }
+        var deadline = System.nanoTime() + timeout.toNanos();
         try {
-            template.send(record(topic, event)).get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            // The send itself waits, for the topic's metadata or for room in the buffer, up to max.block.ms (WebhookKafkaConfig).
+            var sent = template.send(record(topic, event));
+            sent.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
         } catch (Exception e) {
-            throw new WebhookRejectedException(502, "Could not publish on " + topic + ": " + e.getMessage());
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.error("Could not publish webhook event " + event.id() + " on " + topic + ": "
+                    + org.springframework.core.NestedExceptionUtils.getMostSpecificCause(e));
+            if (tooLarge(e)) {
+                throw new WebhookRejectedException(413, "The event is too large; redelivering it unchanged will not help.");
+            }
+            throw new WebhookRejectedException(502, "The event could not be delivered; it may be redelivered.");
         }
+    }
+
+    private static boolean tooLarge(Throwable e) {
+        for (var cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof RecordTooLargeException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The record for {@code event}, package-private for the tests. */

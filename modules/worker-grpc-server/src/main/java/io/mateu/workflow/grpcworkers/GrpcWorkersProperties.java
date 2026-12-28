@@ -49,6 +49,15 @@ public class GrpcWorkersProperties {
     /** The most frequent keep-alive ping a worker may send; workers ping every 30 s by default. */
     private Duration permitKeepAliveTime = Duration.ofSeconds(20);
 
+    /**
+     * How long a worker's connection may be silent before the engine pings it; 0 does not ping. A connection lost
+     * without being closed (a node or a network gone) is noticed after this plus {@link #keepAliveTimeout}.
+     */
+    private Duration keepAliveTime = Duration.ofSeconds(10);
+
+    /** How long the answer to that ping may take before the worker's stream is ended. */
+    private Duration keepAliveTimeout = Duration.ofSeconds(10);
+
     private final Tls tls = new Tls();
 
     public boolean isEnabled() {
@@ -89,6 +98,35 @@ public class GrpcWorkersProperties {
 
     public void setPermitKeepAliveTime(Duration permitKeepAliveTime) {
         this.permitKeepAliveTime = permitKeepAliveTime;
+    }
+
+    public Duration getKeepAliveTime() {
+        return keepAliveTime;
+    }
+
+    public void setKeepAliveTime(Duration keepAliveTime) {
+        this.keepAliveTime = keepAliveTime;
+    }
+
+    public Duration getKeepAliveTimeout() {
+        return keepAliveTimeout;
+    }
+
+    public void setKeepAliveTimeout(Duration keepAliveTimeout) {
+        this.keepAliveTimeout = keepAliveTimeout;
+    }
+
+    boolean pings() {
+        return positive(keepAliveTime) && positive(keepAliveTimeout);
+    }
+
+    /** How long after a sign that a worker is gone its stream, if it is, has been ended; zero without pings. */
+    Duration noticedWithin() {
+        return pings() ? keepAliveTime.plus(keepAliveTimeout) : Duration.ZERO;
+    }
+
+    private static boolean positive(Duration duration) {
+        return duration != null && !duration.isZero() && !duration.isNegative();
     }
 
     public Tls getTls() {

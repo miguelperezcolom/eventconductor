@@ -121,9 +121,20 @@ public class InMemoryLockService implements LockService {
         for (String id : heldByMe) {
             reassignOrFree(id, nameOf(id), keyOf(id)).ifPresent(grants::add);
         }
+        leaveQueues(processId);
+        return grants;
+    }
+
+    @Override
+    public synchronized List<Held> heldBy(String processId) {
+        return held.entrySet().stream().filter(e -> e.getValue().processId().equals(processId))
+                .map(e -> new Held(nameOf(e.getKey()), keyOf(e.getKey()))).toList();
+    }
+
+    @Override
+    public synchronized void leaveQueues(String processId) {
         queues.values().forEach(queue -> queue.removeIf(w -> w.processId().equals(processId)));
         queues.entrySet().removeIf(e -> e.getValue().isEmpty());
-        return grants;
     }
 
     @Override

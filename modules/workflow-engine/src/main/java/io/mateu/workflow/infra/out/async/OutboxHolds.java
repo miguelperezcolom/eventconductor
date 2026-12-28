@@ -117,20 +117,25 @@ final class OutboxHolds {
 
         /** {@code sql}, a read of the pending rows, without the held ones; its first parameters are {@link #bind}'s. */
         String leftOutOf(String sql) {
+            return leftOutOf(sql, PENDING);
+        }
+
+        /** The same for a read of the rows that {@code where} selects. */
+        String leftOutOf(String sql, String where) {
             if (isEmpty()) {
                 return sql;
             }
-            if (!sql.contains(PENDING)) {
-                throw new IllegalStateException("Not a read of the pending outbox rows: " + sql);
+            if (!sql.contains(where)) {
+                throw new IllegalStateException("Not a read of the outbox rows " + where + ": " + sql);
             }
-            var condition = new StringBuilder(PENDING);
+            var condition = new StringBuilder(where);
             if (!keys.isEmpty()) {
                 condition.append(" AND (partition_key IS NULL OR (").append(notIn("partition_key", keys.size())).append("))");
             }
             if (!rows.isEmpty()) {
                 condition.append(" AND ").append(notIn("id", rows.size()));
             }
-            return sql.replace(PENDING, condition);
+            return sql.replace(where, condition);
         }
 
         private static String notIn(String column, int count) {

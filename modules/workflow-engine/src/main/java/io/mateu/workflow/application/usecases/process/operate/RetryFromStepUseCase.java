@@ -97,6 +97,10 @@ public class RetryFromStepUseCase {
     final OperatorAudit audit;
     final ObjectProvider<CancelProcessUseCase> cancelProcessUseCase;
 
+    /** What a child's parent has to do with it being picked up; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.usecases.process.parentnotify.PickUpChildService pickUpChildService;
+
     public void handle(RetryFromStepCommand command) {
         var childrenOf = new AtomicReference<List<String>>(List.of());
         ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(),
@@ -124,6 +128,14 @@ public class RetryFromStepUseCase {
             audit.refused(process.getId(), null, OperatorAudit.RETRY_FROM_STEP, command.requestedBy(), command.reason(),
                     "retry from step " + command.stepId() + " of a " + process.getStatus() + " process: "
                             + refused.getMessage());
+            return List.of();
+        }
+
+        var parentHolds = pickUpChildService == null ? null : pickUpChildService.pickUp(process, command.caller());
+        if (parentHolds != null) {
+            audit.refused(process.getId(), null, OperatorAudit.RETRY_FROM_STEP, command.requestedBy(), command.reason(),
+                    "retry from step " + command.stepId() + " of a " + process.getStatus() + " process: "
+                            + pickUpChildService.forTheLog(process, parentHolds));
             return List.of();
         }
 
@@ -208,9 +220,10 @@ public class RetryFromStepUseCase {
      * When it is busy, reopen the LOCK step too — the section re-runs from its LOCK, which queues.
      *
      * <p>That may reopen work of a section looked at before, and left alone because its UNLOCK had run: they are all
-     * looked at again, from the outer one, until nothing more is reopened. The locks whose LOCK runs again are given
-     * back then, and taken when the flow gets there: with one of them in hand while it queues for an earlier one, the
-     * process could be what the holder of that one waits for.
+     * looked at again, from the outer one, until nothing more is reopened.
+     *
+     * <p>When more than one LOCK runs again, their locks are given back, and taken when the flow gets there: with one of
+     * them in hand while it queues for an earlier one, the process could be what the holder of that one waits for.
      *
      * @param givenBack who got a lock given back, to be woken once this process is stored
      */
@@ -259,11 +272,12 @@ public class RetryFromStepUseCase {
                 .filter(lock -> !closedOutside(lock, process, steps, stepIds)).map(lock -> labelOf(lock, process)).toList();
         locks.stream().filter(lock -> mine.contains(lock.getId()) && !stepIds.contains(lock.getStepId()))
                 .map(lock -> labelOf(lock, process)).forEach(reacquired::add);
-        if (!movedBackTo.isEmpty()) {
-            for (var lock : locks) {
+        var again = locks.stream().filter(lock -> stepIds.contains(lock.getStepId()) && !kept.contains(labelOf(lock, process))).toList();
+        if (!movedBackTo.isEmpty() || again.stream().map(lock -> labelOf(lock, process)).distinct().count() > 1) {
+            for (var lock : again) {
                 var step = ProcessOperationRules.stepOf(lock);
                 var key = LockSections.keyOf(step, lock, process);
-                if (key != null && stepIds.contains(lock.getStepId()) && !kept.contains(labelOf(lock, process))) {
+                if (key != null) {
                     lockService.release(LockSections.nameOf(step, lock), key, process.getId()).ifPresent(givenBack::add);
                 }
             }
@@ -280,6 +294,11 @@ public class RetryFromStepUseCase {
         for (var iteration : io.mateu.workflow.domain.services.StepExecutions.iterationsOf(container, steps)) {
             if (iteration.getStatus().isInFlightAtAWorker()) {
                 downstreamEventPublisher.publish(iteration.cancellation(), iteration.topic());
+            }
+            if (iteration.getStatus().isInFlightAtAWorker()
+                    || iteration.getStatus() == StepExecutionStatus.AWAITING_RETRY) {
+                // Also while it waits to retry: an operator may have picked its failed child up meanwhile, and
+                // the iterations to come start children of their own.
                 var step = ProcessOperationRules.stepOf(iteration);
                 if (step != null && StepType.PROCESS.equals(step.type())) {
                     children.add(iteration.getId());

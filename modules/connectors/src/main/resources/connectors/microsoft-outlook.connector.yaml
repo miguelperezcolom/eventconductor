@@ -53,7 +53,7 @@ operations:
     successStatus: [202]
     # Not idempotent: after a 5xx or a lost answer the e-mail may have gone, so it is not retried blindly (it
     # becomes an incident to look at). Throttling (429) refused it before sending: retried.
-    retryOn: []
+    retryOn: [connect]
     errors:
       throttled: { when: "status == 429", retryable: true }
       invalid_recipients: { when: "status == 400 && body.error.code == 'ErrorInvalidRecipients'" }

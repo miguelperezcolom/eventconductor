@@ -34,16 +34,20 @@ Only the plain form is a number on purpose: a seat (`12D`), a code with leading 
 
 The way back is the inverse: a RULE step writes each output as a process variable — text as is, a number in plain notation, a map or a list as JSON — so a variable a rule only passes on (`then: [{ name: account, expression: iban }]`) comes back as the text it was. What the rule computes is exact decimal arithmetic when a fact with a fraction takes part: `net * 2` for `10.25` is `20.50`.
 
+:::caution[Whole numbers divide whole]
+`amount / 100 * 21` is `31.5` when `amount` is `150.00` and `21` when it is `150`: both sides of the division are whole numbers, so its result is one too. An amount may arrive either way, so write the expression for both: `amount * 0.21`, or `amount * 21 / 100.0`. `amount * 21 / 100` is not enough.
+:::
+
 ## Where rules come from: `rules.source`
 
 | `rules.source` | What it does | Extra properties |
 |---|---|---|
 | `local` (default) | Reads the catalog repository in the same JVM (rule-engine on the classpath). | — |
 | `classpath` | Loads `classpath:/rules/*.{json,yaml,yml}` at startup. | — |
-| `rest` | Pulls from the catalog's REST API, cached. | `rules.catalog.url` |
+| `rest` | Pulls from the catalog's REST API, cached. | `rules.catalog.url`, and `rules.catalog.username` and `rules.catalog.password`, or `rules.catalog.token`, when the catalog asks for them |
 | `grpc` | Pulls from the catalog's gRPC API, cached. | `rules.catalog.grpc-target` (e.g. `localhost:9090`) |
 
-Remote sources (`rest`, `grpc`) are wrapped in a cache with `rules.cache.ttl` (default `PT5M`; `PT0S` = never expires). A reload replaces the cached catalog in one step once the catalog has answered; when the catalog cannot be reached, the rules already cached keep answering (a warning is logged and the reload is retried after 10 seconds, or the TTL if shorter) — only a runtime that never loaded the catalog fails its RULE steps. For gRPC the embedder must add the gRPC stack (`grpc-netty-shaded`, `grpc-stub`, `grpc-protobuf`) — the runtime declares it optional.
+Remote sources (`rest`, `grpc`) are wrapped in a cache with `rules.cache.ttl` (default `PT5M`; `PT0S` = never expires). A reload replaces the cached catalog in one step once the catalog has answered. It runs aside: an evaluation waits for it half a second at most, counted from when the reload began, and then goes on with the rules already cached. When the catalog cannot be reached those rules keep answering, a warning with their age is logged and the reload is retried after 10 seconds, or the TTL if shorter. **They have no maximum age**: while the catalog is away, rules are evaluated as they were when it last answered, for as long as it takes. Watch for that warning if a rule change must not be late. Two evaluations do need the catalog. A runtime that never loaded it waits for it, and fails its RULE steps if it does not answer. And a rule that is not among the cached ones, one just created say, is asked for: that evaluation waits half a second too, and then its step fails saying that the catalog has not answered. The step's `retries` try it again, and the rule is held as soon as the catalog gives it. For gRPC the embedder must add the gRPC stack (`grpc-netty-shaded`, `grpc-stub`, `grpc-protobuf`) — the runtime declares it optional.
 
 **Kafka cache refresh:** set `rules.kafka-refresh=true` and bind `consumeRuleCatalogEvent-in-0` to the `rules` destination. The catalog's `RulePublished` events carry the rule's canonical JSON, so caches update without a fetch; `RuleDeleted` evicts — whether the rule was deleted by hand or pruned by a git or directory import because its file is gone.
 
@@ -89,7 +93,7 @@ steps:
 
 The engine dispatches a `TaskExecutionRequested` with `taskId=evaluate-rule` and a `ruleId` variable. The rule's outputs come back as process variables via `TaskStatusChanged`.
 
-- **Kafka mode:** any app embedding rule-runtime acts as the rules worker — the `consumeWorkerEventForRuleRuntime` consumer (bound to `downstream`) evaluates and replies on `upstream`. `rule-standalone-app` does this out of the box.
+- **Kafka mode:** any app embedding rule-runtime acts as the rules worker — the `consumeWorkerEventForRuleRuntime` consumer (bound to `downstream`) evaluates and replies on `upstream`. `rule-standalone-app` does this out of the box. Give it the engine's `workflow.encryption.*`: a rule that reads a sensitive variable without its key fails, naming the key.
 - **Embedded mode:** add rule-runtime and a rule source — any `rules.source`, the rule-engine catalog in the same JVM, or a `RuleSource` bean of your own — and that is all. With the worker SDK on the classpath (worker-embedded brings it), rule-runtime registers `evaluate-rule` as an ordinary task registration, so the embedded worker runs RULE steps next to your own `TaskHandler`s. A rule that cannot be evaluated (no `ruleId`, an unknown rule, a failing expression) fails the step without retries, as in Kafka mode.
 
 ```properties
@@ -108,6 +112,8 @@ An app with the engine but no worker SDK at all (no worker-embedded, so no dispa
 | `rules.persistence` | `memory` | Catalog storage: `memory`, `jpa` or `mongo` (rule-engine). |
 | `rules.source` | `local` | Runtime source: `local`, `classpath`, `rest`, `grpc`. |
 | `rules.catalog.url` | — | Catalog base URL for `rest`. |
+| `rules.catalog.username`, `rules.catalog.password` | — | HTTP Basic user and password for `rest`. A user written in the URL is not used. |
+| `rules.catalog.token` | — | Bearer token for `rest`, instead of a user and password. |
 | `rules.catalog.grpc-target` | — | Catalog `host:port` for `grpc`. |
 | `rules.embedded-worker.enabled` | `true` | Embedded mode: serve RULE steps (`evaluate-rule`) on the embedded worker. |
 | `rules.cache.ttl` | `PT5M` | Remote-source cache TTL; `PT0S` never expires. |

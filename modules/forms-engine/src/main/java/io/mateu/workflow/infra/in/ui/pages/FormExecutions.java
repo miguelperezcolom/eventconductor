@@ -78,14 +78,26 @@ public class FormExecutions extends AutoCrud<FormExecution> {
             }
             // Which process step the task answers, and on which form and namespace, is the process's to say, not
             // the record's: kept as stored, so a correction can never point the task's answer at another step.
-            var original = stored.get();
-            return repository.save(task
-                    .withFormId(original.formId())
-                    .withProcessId(original.processId())
-                    .withStepId(original.stepId())
-                    .withStepExecutionId(original.stepExecutionId())
-                    .withNamespace(original.namespace())
-                    .withAttempt(original.attempt()));
+            //
+            // Written over the task as it is stored now, not as it was on the screen: one closed meanwhile (completed,
+            // or cancelled by its process) is never opened again, nor its answers replaced by the ones it had then.
+            // And the answers of an open task are written by whoever completes it.
+            repository.update(task.id(), current -> !current.isOpen() && task.isOpen() ? null : task
+                            .withFormId(current.formId())
+                            .withProcessId(current.processId())
+                            .withStepId(current.stepId())
+                            .withStepExecutionId(current.stepExecutionId())
+                            .withNamespace(current.namespace())
+                            .withAttempt(current.attempt())
+                            .withSubmittedAt(current.submittedAt())
+                            .withValues(current.isOpen() ? current.values() : task.values()))
+                    .orElseThrow(() -> {
+                        var refused = new TaskActionRefusedException("Task " + task.id()
+                                + " is closed, and a closed task is not opened again: its step is over. Open its"
+                                + " record again to correct it as it is.", false);
+                        return new io.mateu.uidl.UserFacingException("Not saved", refused.getMessage(), refused);
+                    });
+            return task.id();
         }
 
         @Override

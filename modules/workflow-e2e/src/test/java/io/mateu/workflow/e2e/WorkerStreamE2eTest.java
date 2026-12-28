@@ -177,6 +177,50 @@ class WorkerStreamE2eTest extends AbstractE2eTest {
                 HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
+    /** One worker runs a task and stops; what is started from then on goes to the other, not to the stream of the first. */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void aWorkerThatIsStoppingIsPushedNoMoreTasks() throws Exception {
+        worker.on("ship", TestWorker.succeed());
+        var finish = new java.util.concurrent.CountDownLatch(1);
+        var ranByOld = new java.util.concurrent.atomic.AtomicInteger();
+        TaskHandler<Map<String, Object>, Map<String, Object>> slow = (input, context) -> {
+            ranByOld.incrementAndGet();
+            finish.await(60, TimeUnit.SECONDS);
+            return Map.of();
+        };
+        var registry = new io.mateu.workflow.worker.api.TaskRegistry((List) List.of(
+                new TaskRegistration("charge", 1, "http-payments", Map.class, Map.class, slow)));
+        var old = new io.mateu.workflow.worker.remote.RemoteWorker(new SseTaskTransport(
+                new io.mateu.workflow.worker.remote.http.HttpLongPollTransport.Config(URI.create("http://localhost:" + port),
+                        null, "remote-key", null, Map.of(), "old", Duration.ofSeconds(5), Duration.ofSeconds(10))),
+                new io.mateu.workflow.worker.remote.RemoteWorker.Settings("old", List.of("http-payments"), 3, Duration.ofSeconds(5),
+                        Duration.ofSeconds(60), null, Duration.ofMillis(100), Duration.ofMillis(500), 3, Duration.ofSeconds(60)),
+                (sink, cancellations) -> new io.mateu.workflow.worker.api.TaskDispatcher(registry, sink, cancellations, false,
+                        io.mateu.workflow.worker.api.TaskTracing.NOOP));
+        old.start();
+        closing.add(old::stop);
+        closing.add(finish::countDown);
+        createProcess("http-worker", "sse-stopping-0", new Variable("amount", "1"));
+        await().atMost(Duration.ofSeconds(20)).until(() -> old.inFlight() == 1);
+
+        var stopped = java.util.concurrent.CompletableFuture.runAsync(old::stop);
+        await().atMost(Duration.ofSeconds(20)).until(() -> !old.isRunning());
+        TimeUnit.MILLISECONDS.sleep(1500);
+        createProcess("http-worker", "sse-stopping-1", new Variable("amount", "1"));
+        TimeUnit.MILLISECONDS.sleep(500); // a stream still open would have it by now
+        var other = open(1);
+
+        var task = other.task(20_000);
+        assertThat(task).as("not leased to the stopping worker").isNotNull();
+        assertThat(task.path("processId").asText()).isEqualTo(process("sse-stopping-1").getId());
+        assertThat(complete(task, Map.of())).isEqualTo(204);
+        finish.countDown();
+        stopped.get(60, TimeUnit.SECONDS);
+        assertThat(ranByOld).hasValue(1);
+        await().atMost(Duration.ofSeconds(20)).until(() -> process("sse-stopping-0").getStatus() == ProcessStatus.COMPLETED);
+    }
+
     @Test
     void aTaskStreamedOverSseAndAnsweredOverHttpCompletesTheProcess() throws Exception {
         worker.on("ship", TestWorker.succeed());

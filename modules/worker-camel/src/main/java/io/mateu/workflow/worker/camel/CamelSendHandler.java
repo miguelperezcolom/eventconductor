@@ -10,16 +10,20 @@ import org.apache.camel.ProducerTemplate;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Sends one message to a configured Camel endpoint. A missing variable or a body that cannot be written
  * is a non-retryable failure; anything the endpoint throws, and a send or reply that takes longer than
- * the endpoint's {@code timeout}, is an ordinary exception, so the step's {@code retries} apply.
+ * the endpoint's {@code timeout}, is an ordinary exception, so the step's {@code retries} apply. A send that began and
+ * did not end in time may still go out, and its failure says so; one that did not begin never does.
  */
 public class CamelSendHandler implements TaskHandler<Map<String, Object>, Map<String, Object>> {
 
@@ -70,17 +74,33 @@ public class CamelSendHandler implements TaskHandler<Map<String, Object>, Map<St
                     + "): no slot within " + endpoint.getTimeout());
         }
         var pattern = endpoint.getExchange() == Exchange.IN_OUT ? ExchangePattern.InOut : ExchangePattern.InOnly;
-        var future = producer.asyncSend(target, exchange -> {
-            exchange.setPattern(pattern);
-            exchange.getIn().setBody(body);
-            exchange.getIn().getHeaders().putAll(headers);
-        });
+        // Whether the send began or was given up first, whichever comes first: what was given up never goes out later.
+        var begun = new AtomicReference<Boolean>();
+        CompletableFuture<org.apache.camel.Exchange> future;
+        try {
+            future = producer.asyncSend(target, exchange -> {
+                if (!begun.compareAndSet(null, true)) {
+                    throw new IllegalStateException("given up before it began");
+                }
+                exchange.setPattern(pattern);
+                exchange.getIn().setBody(body);
+                exchange.getIn().getHeaders().putAll(headers);
+            });
+        } catch (RejectedExecutionException e) {
+            throw new IllegalStateException("camel endpoint '" + name + "': the message was not sent — too many earlier"
+                    + " sends to this endpoint are still waiting", e);
+        }
         org.apache.camel.Exchange done;
         try {
             done = future.get(endpoint.getTimeout().toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            future.cancel(true);
-            throw new IllegalStateException("camel endpoint '" + name + "' did not answer within " + endpoint.getTimeout());
+            if (begun.compareAndSet(null, false)) {
+                throw new IllegalStateException("camel endpoint '" + name + "': the message was not sent — earlier sends to"
+                        + " this endpoint were still going on after " + endpoint.getTimeout());
+            }
+            // Camel cannot call a send back.
+            throw new IllegalStateException("camel endpoint '" + name + "' did not answer within " + endpoint.getTimeout()
+                    + "; the message may have been sent, or be sent yet, so a retry can send it twice");
         } catch (ExecutionException e) {
             throw new IllegalStateException("camel endpoint '" + name + "' failed: " + rootMessage(e), e.getCause());
         }

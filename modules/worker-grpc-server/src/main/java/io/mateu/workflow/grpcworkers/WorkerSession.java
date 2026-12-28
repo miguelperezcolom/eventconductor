@@ -50,6 +50,13 @@ import java.util.function.Consumer;
  * activation is withdrawn (tasks the dispatcher hands it afterwards are given back at once) and nothing is
  * reported for the tasks the worker holds: their leases expire and they are redelivered, at least once.
  *
+ * <p><b>A worker that stops</b> says so ({@code Stopping}) and is given nothing more; what it had not started it
+ * gives back ({@code Release}), and its stream stays open for the answers of the tasks it runs.
+ *
+ * <p><b>A worker that may be gone.</b> A lease that runs out with nothing heard from the worker since it was given
+ * may mean the connection is lost and nobody has noticed yet. Nothing more is pushed until the worker says
+ * something, or {@code silence} has passed: by then the connection's keepalive has ended the stream of a lost one.
+ *
  * <p><b>Reports.</b> Log lines, resources and variable updates go to {@code HttpTaskService.log / resource /
  * variables}, validated and bounded as over HTTP; each is acknowledged or refused like a reply, and none of them
  * ends the task or frees its credit.
@@ -78,8 +85,14 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
     private final Map<String, Held> held = new LinkedHashMap<>();
 
     /** A task pushed to this stream: the attempt and lease token it was pushed with, and its lease expiry (the service's clock). */
-    private record Held(Integer attempt, String leaseToken, LocalDateTime until) {
+    private record Held(Integer attempt, String leaseToken, LocalDateTime until, long givenAt) {
     }
+    private final Duration silence;
+    /** {@link System#nanoTime()} of the worker's last message. */
+    private long lastHeard = System.nanoTime();
+    /** When a lease ran out in silence, until the worker is heard again; null otherwise. */
+    private Long doubtSince;
+    private boolean stopping;
     private String workerId;
     private Set<String> topics;
     private int maxTasks;
@@ -88,13 +101,14 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
     private boolean ended;
 
     WorkerSession(ServerCallStreamObserver<EngineMessage> out, HttpTaskService service, HttpTaskWaiters waiters,
-                  HttpWorkersProperties properties, String credential,
+                  HttpWorkersProperties properties, String credential, Duration silence,
                   Consumer<WorkerSession> onEnd) {
         this.out = out;
         this.service = service;
         this.waiters = waiters;
         this.properties = properties;
         this.credential = credential;
+        this.silence = silence;
         this.onEnd = onEnd;
     }
 
@@ -102,6 +116,19 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
 
     @Override
     public void onNext(WorkerMessage message) {
+        boolean back;
+        synchronized (this) {
+            lastHeard = System.nanoTime();
+            back = doubtSince != null;
+            doubtSince = null;
+        }
+        handle(message);
+        if (back) {
+            arm();
+        }
+    }
+
+    private void handle(WorkerMessage message) {
         var kind = message.getKindCase();
         if (kind == WorkerMessage.KindCase.HELLO) {
             hello(message.getRequestId(), message.getHello());
@@ -153,6 +180,21 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
                 answer(id, "variables", m.getTaskId(), null, false, () -> {
                     service.variables(m.getTaskId(), leaseOf(m.getTaskId(), m.getLeaseToken()), m.hasAttempt() ? m.getAttempt() : null,
                             variables(m.getVariablesJson()));
+                    return null;
+                });
+            }
+            case STOPPING -> {
+                stopGiving();
+                send(EngineMessage.newBuilder().setAck(Ack.newBuilder().setKind("stopping").setRequestId(id)).build());
+            }
+            case RELEASE -> {
+                var m = message.getRelease();
+                answer(id, "release", m.getTaskId(), null, true, () -> {
+                    var token = leaseOf(m.getTaskId(), m.getLeaseToken());
+                    if (token == null) {
+                        throw new HttpTaskException(HttpTaskException.Reason.INVALID, "lease_token is required");
+                    }
+                    waiters.giveBack(m.getTaskId(), token);
                     return null;
                 });
             }
@@ -216,7 +258,7 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
                         .setRequestId(requestId)).build());
             } else {
                 synchronized (this) {
-                    held.computeIfPresent(taskId, (k, h) -> new Held(h.attempt(), h.leaseToken(), result.leaseUntil()));
+                    held.computeIfPresent(taskId, (k, h) -> new Held(h.attempt(), h.leaseToken(), result.leaseUntil(), System.nanoTime()));
                 }
                 send(EngineMessage.newBuilder().setAck(Ack.newBuilder().setTaskId(taskId).setKind("heartbeat")
                         .setRequestId(requestId).setDeadline(instant(result.leaseUntil()))).build());
@@ -305,12 +347,23 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
     /** Asks for as many tasks as the worker has credit for, unless an activation is already waiting. */
     private void arm() {
         CompletableFuture<List<HttpTask>> future;
+        CompletableFuture<List<HttpTask>> withdrawn = null;
         synchronized (this) {
-            if (ended || workerId == null || pending != null) {
+            if (ended || stopping || workerId == null) {
                 return;
             }
-            var now = service.now();
-            held.values().removeIf(h -> h.until() == null || !h.until().isAfter(now));
+            if (mayBeGone()) {
+                withdrawn = pending;
+                pending = null;
+            }
+        }
+        if (withdrawn != null) {
+            withdrawn.complete(List.of());
+        }
+        synchronized (this) {
+            if (ended || stopping || pending != null || mayBeGone()) {
+                return; // the ticker comes back
+            }
             var credit = maxTasks - held.size();
             if (credit <= 0) {
                 return;
@@ -327,17 +380,31 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
         future.whenComplete((tasks, failure) -> delivered(future, tasks == null ? List.of() : tasks));
     }
 
+    /**
+     * Forgets the tasks whose leases ran out, and says whether one did in silence and the worker has not been heard
+     * since, nor {@link #silence} has passed. Called holding {@code this}.
+     */
+    private boolean mayBeGone() {
+        var now = service.now();
+        var expired = held.values().stream().filter(h -> h.until() == null || !h.until().isAfter(now)).toList();
+        if (doubtSince == null && expired.stream().anyMatch(h -> h.givenAt() - lastHeard > 0)) {
+            doubtSince = System.nanoTime();
+        }
+        held.values().removeAll(expired);
+        return doubtSince != null && System.nanoTime() - doubtSince < silence.toNanos();
+    }
+
     private void delivered(CompletableFuture<List<HttpTask>> future, List<HttpTask> tasks) {
         var giveBack = new ArrayList<HttpTask>();
         synchronized (this) {
             if (pending == future) {
                 pending = null;
             }
-            if (ended) {
+            if (ended || stopping || mayBeGone()) {
                 giveBack.addAll(tasks);
             } else {
                 for (var task : tasks) {
-                    held.put(task.id(), new Held(task.attempt(), task.leaseToken(), task.leaseUntil()));
+                    held.put(task.id(), new Held(task.attempt(), task.leaseToken(), task.leaseUntil(), System.nanoTime()));
                     if (!send(EngineMessage.newBuilder().setTask(toTask(task)).build())) {
                         held.remove(task.id());
                         giveBack.add(task);
@@ -350,6 +417,19 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
             service.release(giveBack);
         }
         arm();
+    }
+
+    /** The worker is stopping: withdraws the waiting activation; what the dispatcher hands over in that instant is given back. */
+    private void stopGiving() {
+        CompletableFuture<List<HttpTask>> waiting;
+        synchronized (this) {
+            stopping = true;
+            waiting = pending;
+        }
+        log.info("Worker {} is stopping: it is given no more tasks over gRPC", workerId);
+        if (waiting != null) {
+            waiting.complete(List.of());
+        }
     }
 
     private synchronized void forget(String taskId) {

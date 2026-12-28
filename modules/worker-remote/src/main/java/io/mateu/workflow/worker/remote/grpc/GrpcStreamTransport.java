@@ -21,7 +21,9 @@ import io.mateu.workflow.worker.grpc.Fail;
 import io.mateu.workflow.worker.grpc.Heartbeat;
 import io.mateu.workflow.worker.grpc.Hello;
 import io.mateu.workflow.worker.grpc.Log;
+import io.mateu.workflow.worker.grpc.Release;
 import io.mateu.workflow.worker.grpc.Resource;
+import io.mateu.workflow.worker.grpc.Stopping;
 import io.mateu.workflow.worker.grpc.Task;
 import io.mateu.workflow.worker.grpc.Variables;
 import io.mateu.workflow.worker.grpc.WorkerMessage;
@@ -46,6 +48,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 /**
  * The engine's gRPC worker door ({@code worker.proto}, {@code WorkerStream.Connect}): one bidirectional
@@ -61,6 +64,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *       or (a heartbeat) Cancelled echoing it, which is what {@link #complete}, {@link #fail} and
  *       {@link #extend} wait for (up to {@code requestTimeout}). Error codes map as the HTTP statuses do:
  *       NOT_FOUND / STALE_ATTEMPT / LEASE_LOST / CANCELLED mean the task is gone, UNAVAILABLE is retryable.</li>
+ *   <li><b>Stopping.</b> {@link #deactivate} tells the engine to push nothing more and gives back what waits in the
+ *       buffer; a task that was on its way is given back as it arrives. An engine that knows neither message
+ *       answers so, and those tasks wait for their leases, as they did.</li>
  *   <li><b>Connection.</b> The stream is opened by the first {@link #receive} (or reply) and opened again by the
  *       next one after it broke; a broken stream surfaces as a retryable {@link RemoteTransportException}, so the
  *       worker's back-off and "lost / reached the engine" logging apply as for HTTP. A refused credential
@@ -115,9 +121,12 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     }
 
     private final Config config;
-    private final ManagedChannel channel;
+    /** Opens the channel again after {@link #close()}; null for a channel of the caller's. */
+    private final Supplier<ManagedChannel> channels;
     private final boolean ownsChannel;
-    private final WorkerStreamGrpc.WorkerStreamStub stub;
+    private final Metadata metadata;
+    private volatile ManagedChannel channel;
+    private volatile WorkerStreamGrpc.WorkerStreamStub stub;
     private final AtomicLong requests = new AtomicLong();
 
     /** Pushed tasks not handed out yet; guarded by itself, which also signals arrivals and stream ends. */
@@ -129,21 +138,27 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     private volatile List<String> topics;
     private volatile Duration lease;
     private volatile boolean closed;
+    /** Written holding {@link #buffer}: from then on nothing is added to it. */
+    private volatile boolean stopping;
 
     public GrpcStreamTransport(Config config) {
-        this(config, Grpc.newChannelBuilder(config.target(), credentials(config.tls()))
+        this(config, () -> Grpc.newChannelBuilder(config.target(), credentials(config.tls()))
                 .keepAliveTime(30, TimeUnit.SECONDS)
                 .keepAliveTimeout(10, TimeUnit.SECONDS)
                 .maxInboundMessageSize(config.maxMessageSize())
-                .build(), true);
+                .build(), null, true);
     }
 
     /** Over a channel of the caller's (an in-process one in tests); {@code owns}: close it on {@link #close()}. */
     public GrpcStreamTransport(Config config, ManagedChannel channel, boolean owns) {
+        this(config, null, channel, owns);
+    }
+
+    private GrpcStreamTransport(Config config, Supplier<ManagedChannel> channels, ManagedChannel channel, boolean owns) {
         this.config = config;
-        this.channel = channel;
+        this.channels = channels;
         this.ownsChannel = owns;
-        var metadata = new Metadata();
+        this.metadata = new Metadata();
         config.headers().forEach((name, value) -> {
             if (name != null && value != null) {
                 metadata.put(Metadata.Key.of(name.toLowerCase(Locale.ROOT), Metadata.ASCII_STRING_MARSHALLER), value);
@@ -152,6 +167,11 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
         if (config.apiKey() != null && !config.apiKey().isBlank()) {
             metadata.put(API_KEY, config.apiKey());
         }
+        use(channel == null ? channels.get() : channel);
+    }
+
+    private void use(ManagedChannel channel) {
+        this.channel = channel;
         this.stub = WorkerStreamGrpc.newStub(channel).withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata));
     }
 
@@ -163,6 +183,19 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     public void start(CancellationListener cancellations) {
         this.cancellations = cancellations == null ? taskId -> {
         } : cancellations;
+        // Stopped and started again: its channel was shut down.
+        synchronized (connecting) {
+            if (channels != null && channel.isShutdown()) {
+                use(channels.get());
+            }
+            if (closed) {
+                current = null;
+                closed = false;
+            }
+        }
+        synchronized (buffer) {
+            stopping = false;
+        }
     }
 
     // -- receiving ---------------------------------------------------------------------------------------
@@ -170,12 +203,18 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     @Override
     public List<RemoteTask> receive(List<String> topics, int max, Duration lease, Duration wait)
             throws RemoteTransportException, InterruptedException {
+        if (stopping) {
+            return List.of();
+        }
         this.topics = List.copyOf(topics);
         this.lease = lease;
         var stream = connected();
         var deadline = System.nanoTime() + Math.max(0, wait.toNanos());
         synchronized (buffer) {
             while (true) {
+                if (stopping) {
+                    return List.of();
+                }
                 dropExpired();
                 if (!buffer.isEmpty()) {
                     var tasks = new ArrayList<RemoteTask>(Math.min(max, buffer.size()));
@@ -220,6 +259,47 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
         boolean expiredAt(long now) {
             return lease != null && !lease.isZero() && !lease.isNegative() && now - arrivedAt >= lease.toNanos();
         }
+    }
+
+    // -- stopping ----------------------------------------------------------------------------------------
+
+    @Override
+    public boolean pushes() {
+        return true;
+    }
+
+    @Override
+    public void deactivate() {
+        List<Buffered> unread;
+        synchronized (buffer) {
+            stopping = true;
+            unread = List.copyOf(buffer);
+            buffer.clear();
+            buffer.notifyAll();
+        }
+        var stream = current;
+        if (stream != null && !stream.ended) {
+            stream.sendAndForget(STOPPING);
+            unread.forEach(entry -> stream.giveBack(entry.task()));
+        }
+    }
+
+    /** Pushed tasks nobody has received (for tests). */
+    int buffered() {
+        synchronized (buffer) {
+            return buffer.size();
+        }
+    }
+
+    @Override
+    public void release(RemoteTask task) throws RemoteTransportException {
+        outcome("release", task, call(WorkerMessage.newBuilder().setRelease(released(task))));
+    }
+
+    private static final WorkerMessage STOPPING = WorkerMessage.newBuilder().setStopping(Stopping.getDefaultInstance()).build();
+
+    private static Release released(RemoteTask task) {
+        return Release.newBuilder().setTaskId(task.id()).setLeaseToken(task.leaseToken() == null ? "" : task.leaseToken()).build();
     }
 
     // -- replies -----------------------------------------------------------------------------------------
@@ -405,6 +485,9 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
                     .setMaxTasks(config.maxTasks()).setLeaseMs(lease == null ? 0 : lease.toMillis());
             try {
                 opened.send(WorkerMessage.newBuilder().setRequestId(requests.incrementAndGet()).setHello(hello).build());
+                if (stopping) {
+                    opened.sendAndForget(STOPPING); // opened for the answers of what is still running
+                }
                 opened.ready.get(config.connectTimeout().toMillis(), TimeUnit.MILLISECONDS);
             } catch (TimeoutException e) {
                 opened.cancel("no answer to Hello");
@@ -440,6 +523,20 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
             }
         }
 
+        /** Without a request id: nobody waits for the answer, and one that never comes changes nothing. */
+        void sendAndForget(WorkerMessage message) {
+            try {
+                send(message);
+            } catch (RuntimeException e) {
+                log.debug("Could not send {} to the engine: {}", message.getKindCase(), e.toString());
+            }
+        }
+
+        void giveBack(RemoteTask task) {
+            log.info("Task {} was not started before stopping; it is given back to the engine", task.describe());
+            sendAndForget(WorkerMessage.newBuilder().setRelease(released(task)).build());
+        }
+
         void cancel(String why) {
             try {
                 requests.cancel(why, null);
@@ -460,9 +557,13 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
                 case TASK -> {
                     var task = toTask(message.getTask());
                     synchronized (buffer) {
-                        buffer.add(new Buffered(task, System.nanoTime(), lease));
-                        buffer.notifyAll();
+                        if (!stopping) {
+                            buffer.add(new Buffered(task, System.nanoTime(), lease));
+                            buffer.notifyAll();
+                            return;
+                        }
                     }
+                    giveBack(task);
                 }
                 case ACK -> {
                     if ("hello".equals(message.getAck().getKind())) {
@@ -475,7 +576,13 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
                     if ("hello".equals(error.getKind())) {
                         ready.completeExceptionally(new IllegalStateException(error.getCode() + ": " + error.getMessage()));
                     }
-                    if (!answer(error.getRequestId(), message)) {
+                    if (answer(error.getRequestId(), message)) {
+                        return;
+                    }
+                    if ("unknown".equals(error.getKind())) {
+                        log.debug("The engine (an earlier version?) does not know a message of this worker's: {}",
+                                error.getMessage());
+                    } else {
                         log.warn("The engine refused the {} of task {}: {} {}", error.getKind(), error.getTaskId(),
                                 error.getCode(), error.getMessage());
                     }

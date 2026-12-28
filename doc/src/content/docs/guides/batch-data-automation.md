@@ -234,7 +234,7 @@ an event or a caller can never reach outside its location, nor can a symbolic li
 
 ## File drops (`trigger-files`)
 
-Runs where the engine runs. Each drop under `workflow.files.drops` is looked at every `every`; a file is
+Runs where the engine runs, from when the application is ready and its definitions are imported. Each drop under `workflow.files.drops` is looked at every `every`; a file is
 taken once it has not changed for `settle` (default `PT5S`), oldest first, at most `maxPerPoll` new ones per
 look — files the engine already took and that stay in the drop do not count. It reaches
 the engine as an event on `destination` (default `files`):

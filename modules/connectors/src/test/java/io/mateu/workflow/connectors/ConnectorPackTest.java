@@ -111,6 +111,43 @@ class ConnectorPackTest {
         });
     }
 
+    /** Operations that write and are retried after a 5xx or a lost answer, because repeating them does nothing more. */
+    static final Map<String, String> SAFE_TO_REPEAT = Map.ofEntries(
+            Map.entry("slack/chat.update", "sets the text"),
+            Map.entry("slack/reactions.add", "already_reacted is a success"),
+            Map.entry("jira/issues.transition", "refused from the new status"),
+            Map.entry("jira/issues.search", "reads"),
+            Map.entry("stripe/customers.create", "Idempotency-Key"),
+            Map.entry("stripe/paymentIntents.create", "Idempotency-Key"),
+            Map.entry("stripe/paymentIntents.capture", "Idempotency-Key"),
+            Map.entry("stripe/paymentIntents.cancel", "Idempotency-Key"),
+            Map.entry("stripe/refunds.create", "Idempotency-Key"),
+            Map.entry("zendesk/tickets.create", "Idempotency-Key"),
+            Map.entry("microsoft-outlook/events.create", "transactionId"),
+            Map.entry("hubspot/contacts.upsert", "by e-mail"),
+            Map.entry("hubspot/contacts.searchByEmail", "reads"),
+            Map.entry("notion/databases.query", "reads"),
+            Map.entry("shopify/customers.findByEmail", "reads"),
+            Map.entry("shopify/customers.create", "the e-mail is unique"),
+            Map.entry("shopify/orders.get", "reads"),
+            Map.entry("shopify/orders.addTags", "a set"));
+
+    /**
+     * A POST is not sent again when it may have been done, unless it is known to be safe; one that never left (nothing
+     * listens, no TLS) and one refused by a rate limit always are.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("packFiles")
+    void aPostThatMayHaveBeenDoneIsNotRepeated(Path file) {
+        var connector = parse(file);
+        connector.operations().forEach((name, operation) -> {
+            var ref = connector.id() + "/" + name;
+            if ("POST".equals(operation.method()) && !SAFE_TO_REPEAT.containsKey(ref)) {
+                assertThat(operation.retryOn()).as(ref).contains("connect").doesNotContain("5xx", "io");
+            }
+        });
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("packFiles")
     void eachConnectorLoadsAndValidatesAsThePluginAndTheSchemaSay(Path file) throws IOException {
@@ -198,8 +235,9 @@ class ConnectorPackTest {
         assertThat(holds(gmail.errors().get("rate_limited").when(), response(403, Map.of(),
                 Map.of("error", Map.of("errors", List.of(Map.of("reason", "insufficientPermissions"))))))).isFalse();
         // Not idempotent: neither a mail nor an appended row is sent twice blindly.
-        assertThat(gmail.retryOn()).isEmpty();
-        assertThat(registry.findLatest("google-sheets").orElseThrow().operations().get("values.append").retryOn()).isEmpty();
+        assertThat(gmail.retryOn()).containsExactly("connect");
+        assertThat(registry.findLatest("google-sheets").orElseThrow().operations().get("values.append").retryOn())
+                .containsExactly("connect");
     }
 
     // --------------------------------------------------------------------------------------------- examples

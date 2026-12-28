@@ -25,6 +25,6 @@ public class RetryFromStepRequestedEventHandler implements DomainEventHandler<Re
 
     @Override
     public void handle(RetryFromStepRequested e) {
-        useCase.handle(new RetryFromStepCommand(e.processId(), e.stepId(), e.reason(), e.requestedBy()));
+        useCase.handle(new RetryFromStepCommand(e.processId(), e.stepId(), e.reason(), e.requestedBy(), e.caller()));
     }
 }

@@ -1461,8 +1461,19 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * finished rolling back.
      */
     public void announceStatusAgain() {
-        send(new StepExecutionStatusChanged(id, TaskStatus.valueOf(status.name()), List.of(), processId,
+        send(new StepExecutionStatusChanged(id, announced(status), List.of(), processId,
                 failureNonRetryable, invocationId));
+    }
+
+    /**
+     * The status a status event carries. A step that waits for its retry or for a lock is announced as PENDING:
+     * {@link TaskStatus} is what a task can be in, and has neither.
+     */
+    static TaskStatus announced(StepExecutionStatus status) {
+        return switch (status) {
+            case AWAITING_RETRY, WAITING_ON_LOCK -> TaskStatus.PENDING;
+            default -> TaskStatus.valueOf(status.name());
+        };
     }
 
     /**
@@ -1487,7 +1498,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         } else {
             this.finishedAt = null;
         }
-        send(new StepExecutionStatusChanged(id, TaskStatus.valueOf(status.name()), List.of(), processId, nonRetryable, invocationId));
+        send(new StepExecutionStatusChanged(id, announced(status), List.of(), processId, nonRetryable, invocationId));
         // A WAIT_FOR_MESSAGE step that reaches a terminal status is no longer waiting: drop its
         // routing subscription (keyed by this step, so the delete is idempotent).
         if (status.isTerminal() && awaitingMessageName != null) {
@@ -2139,6 +2150,40 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isRetakingItsLock() {
         return variables != null && variables.stream().anyMatch(v -> RETAKING_LOCK_VARIABLE.equals(v.name()));
+    }
+
+    /** The execution variable naming the child a failed PROCESS step waits for again (see {@link #waitAgainFor}). */
+    public static final String WAITS_AGAIN_FOR_VARIABLE = "__waitsAgainFor";
+
+    /**
+     * Sends a PROCESS step that failed with its child back to wait for that same child, which an operator has picked
+     * up. Not a new run of the step: no child is asked for. Its time limit counts from now.
+     *
+     * @param process as it goes on: the clock of the step's group is the one it has
+     */
+    public void waitAgainFor(String childId, Process process) {
+        var step = pojoFromJson(stepJson, Step.class);
+        var kept = without(WAITS_AGAIN_FOR_VARIABLE, variables);
+        if (step.inGroup()) {
+            var clock = io.mateu.workflow.domain.services.StepGroups.startedAtVariable(step.group());
+            if (process.getVariables() == null || process.getVariables().stream().noneMatch(v -> clock.equals(v.name()))) {
+                kept = without(clock, kept);
+            }
+        }
+        var marked = new ArrayList<Variable>(kept);
+        marked.add(new Variable(WAITS_AGAIN_FOR_VARIABLE, childId));
+        this.variables = marked;
+        this.status = StepExecutionStatus.PENDING;
+        this.failureNonRetryable = false;
+        this.finishedAt = null;
+        this.startedAt = EngineClock.now();
+        this.deadlineAt = computeDeadline(EngineClock.zoned(startedAt));
+        logInfo("Step " + stepId + " waits again for its child process " + childId + ", which runs again.");
+    }
+
+    public boolean waitsAgainFor(String childId) {
+        return variables != null && variables.stream()
+                .anyMatch(v -> WAITS_AGAIN_FOR_VARIABLE.equals(v.name()) && childId.equals(v.value()));
     }
 
     private static List<Variable> without(String mark, List<Variable> variables) {

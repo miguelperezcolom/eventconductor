@@ -115,6 +115,26 @@ class WorkflowMetricsAutoConfigurationTest {
     }
 
     @Test
+    void tellsHowManyEventsWaitForAKeyAndForHowLong() {
+        var outboxRepository = mock(OutboxMessageEntityRepository.class);
+        when(outboxRepository.countByStatus("WaitingForKey")).thenReturn(2L);
+        var oldest = new io.mateu.workflow.infra.out.persistence.OutboxMessageEntity();
+        oldest.setTimestamp(java.time.LocalDateTime.now().minusHours(2));
+        when(outboxRepository.findByStatusOrderByTimestamp(org.mockito.ArgumentMatchers.eq("WaitingForKey"),
+                org.mockito.ArgumentMatchers.any())).thenReturn(java.util.List.of(oldest), java.util.List.of());
+
+        runner.withBean(SimpleMeterRegistry.class).withPropertyValues("workflow.metrics.gauge-ttl=PT0S")
+                .withBean(OutboxMessageEntityRepository.class, () -> outboxRepository)
+                .run(context -> {
+                    var registry = context.getBean(MeterRegistry.class);
+                    assertThat(registry.get(MicrometerWorkflowMetrics.OUTBOX_WAITING_FOR_KEY).gauge().value()).isEqualTo(2);
+                    var age = registry.get(MicrometerWorkflowMetrics.OUTBOX_WAITING_FOR_KEY_AGE).gauge();
+                    assertThat(age.value()).isBetween(7200.0, 7300.0);
+                    assertThat(age.value()).as("none left").isZero();
+                });
+    }
+
+    @Test
     void skipsPendingOutboxGaugeWithoutOutboxRepository() {
         runner.withBean(SimpleMeterRegistry.class)
                 .run(context -> {

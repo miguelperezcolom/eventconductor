@@ -39,7 +39,7 @@ public class GrpcWorkersAutoConfiguration {
                     + " gRPC workers are served from the HTTP worker queue (its topics, leases and api-keys)");
         }
         return new WorkerStreamService(service.getObject(), waiters.getObject(), workers,
-                properties.getMaxStreams());
+                properties.getMaxStreams(), properties.noticedWithin());
     }
 
     @Bean

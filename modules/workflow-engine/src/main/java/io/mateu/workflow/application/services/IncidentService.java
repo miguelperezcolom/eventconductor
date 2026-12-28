@@ -232,7 +232,7 @@ public class IncidentService {
         ProcessOperationsService.ProcessStateConflictException refused = null;
         for (var step : steps) {
             try {
-                processOperations.refuseStepRetryNotApplied(step.processId(), step.stepExecutionId());
+                processOperations.refuseStepRetryNotApplied(step.processId(), step.stepExecutionId(), caller);
                 applied.add(step);
             } catch (ProcessOperationsService.ProcessStateConflictException notApplied) {
                 refused = notApplied;
@@ -245,7 +245,8 @@ public class IncidentService {
             audit.performed(step.processId(), step.workflowDefinitionId(), step.stepExecutionId(),
                     OperatorAudit.RETRY_INCIDENT, requestedBy, reason,
                     "retried step " + step.stepId() + " with the rest of its incident (" + family + ")");
-            commandDispatcher.dispatch(new RetryStepExecutionRequested(step.stepExecutionId(), step.processId()));
+            commandDispatcher.dispatch(new RetryStepExecutionRequested(step.stepExecutionId(), step.processId(),
+                    processOperations.asking(step.processId(), caller)));
         }
     }
 

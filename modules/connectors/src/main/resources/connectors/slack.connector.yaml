@@ -37,7 +37,10 @@ operations:
     output:
       ts: { type: string, from: "body.ts", description: "The message's timestamp — its id in the channel" }
       channel: { type: string, from: "body.channel", description: "The channel id it was posted to" }
-    retryOn: [5xx, io]
+    # Not idempotent (the method takes no idempotency key, and Slack says of its server errors that part of the call
+    # may have succeeded): after a 5xx or a lost answer the message may be there, so it is not posted again blindly.
+    # A 429 was refused: retried.
+    retryOn: [connect]
     errorWhen: "body.ok == false"
     errors:
       ratelimited: { when: "status == 429", retryable: true }

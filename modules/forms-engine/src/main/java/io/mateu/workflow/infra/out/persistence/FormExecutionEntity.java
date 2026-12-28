@@ -89,6 +89,9 @@ public class FormExecutionEntity {
     /** Which dispatch of the step it was opened for. Null on rows from before V14. */
     Integer attempt;
 
+    /** UTC; null unless a submission of its answers is not finished. Null on rows from before V16. */
+    LocalDateTime submittedAt;
+
     /** The shape this entity had before assignment, for the callers that predate it. */
     public FormExecutionEntity(String id, String formId, String processId, String stepId, String stepExecutionId,
                                String variables, String values, String status, String userId, String userGroup) {

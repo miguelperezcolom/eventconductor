@@ -287,6 +287,194 @@ abstract class TaskInboxQueryContract {
         assertThat(memory.claim("missing", "erin")).isFalse();
     }
 
+    /**
+     * What a request does with open-in-view, and a page's action inside a transaction: it reads the task, somebody
+     * else completes it, and it changes it. The change decides on the completed task, not on the one read before.
+     */
+    @Test
+    void aChangeDecidesOnTheTaskAsItIsStoredAlsoWhenTheRequestReadItBefore() {
+        Runnable reassignAfterReading = () -> {
+            assertThat(db.findById("t-alice").orElseThrow().isOpen()).isTrue();
+            inAnotherThread(() -> db.update("t-alice", task -> task.withStatus(FormExecutionStatus.COMPLETED)
+                    .withCandidateUsers(List.of("carol")).withValues(List.of(new Value("decision", "OK")))));
+            assertThat(db.update("t-alice", task -> task.isOpen()
+                    ? task.withUserId("bob").withStatus(FormExecutionStatus.ASSIGNED) : null)).isEmpty();
+        };
+        for (var context : List.of("a persistence context", "a transaction")) {
+            db.update("t-alice", task -> task.withStatus(FormExecutionStatus.ASSIGNED).withUserId("alice").withValues(List.of()));
+            if ("a transaction".equals(context)) {
+                inATransaction(reassignAfterReading);
+            } else {
+                inAPersistenceContext(reassignAfterReading);
+            }
+            var after = db.findById("t-alice").orElseThrow();
+            assertThat(after.status()).as(context).isEqualTo(FormExecutionStatus.COMPLETED);
+            assertThat(after.userId()).as(context).isEqualTo("alice");
+            assertThat(after.values()).as(context).containsExactly(new Value("decision", "OK"));
+        }
+    }
+
+    /** What the same transaction wrote before is part of the task it changes. */
+    @Test
+    void aChangeSeesWhatItsOwnTransactionWrote() {
+        inATransaction(() -> {
+            db.save(db.findById("t-open").orElseThrow().withPriority(77));
+            assertThat(db.update("t-open", task -> task.withEscalationLevel(1)).orElseThrow().priority()).isEqualTo(77);
+        });
+        assertThat(db.findById("t-open").orElseThrow().priority()).isEqualTo(77);
+        assertThat(db.findById("t-open").orElseThrow().escalations()).isEqualTo(1);
+        assertThat(db.update("t-nothing", task -> task)).isEmpty();
+    }
+
+    /** Two nodes given the same request at once: one stores the task, and the other leaves it as it is. */
+    @Test
+    void aTaskIsCreatedOnceHoweverManyNodesTry() throws Exception {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            for (int round = 0; round < 10; round++) {
+                var id = "t-new-" + round;
+                var gate = new java.util.concurrent.CyclicBarrier(4);
+                var created = new ArrayList<java.util.concurrent.Future<Boolean>>();
+                for (int node = 0; node < 4; node++) {
+                    var who = "node-" + node;
+                    created.add(pool.submit(() -> {
+                        gate.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                        return db.create(task(id).userId(who).candidateGroups(List.of("finance")).build());
+                    }));
+                }
+                int stored = 0;
+                for (var one : created) {
+                    stored += one.get(60, java.util.concurrent.TimeUnit.SECONDS) ? 1 : 0;
+                }
+                assertThat(stored).isEqualTo(1);
+                assertThat(db.create(task(id).userId("late").build())).isFalse();
+                assertThat(db.findById(id).orElseThrow().userId()).startsWith("node-");
+                assertThat(db.findByStepExecutionId("se-" + id)).hasSize(1);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+
+    /** The use case over the store under test; {@code sent} gets what the process is told. */
+    private io.mateu.workflow.application.usecases.completetask.CompleteTaskUseCase completing(
+            java.util.function.Consumer<io.mateu.workflow.dtos.events.integration.TaskStatusChanged> sent) {
+        var forms = org.mockito.Mockito.mock(io.mateu.workflow.application.out.FormRepository.class);
+        org.mockito.Mockito.when(forms.findById("approve")).thenReturn(java.util.Optional.of(new io.mateu.workflow.domain.Form(
+                "approve", "Approve", null, List.of(new io.mateu.workflow.domain.Field("decision", "Decision",
+                io.mateu.uidl.data.FieldDataType.string, io.mateu.uidl.data.FieldStereotype.regular, false, null)))));
+        var stream = org.mockito.Mockito.mock(org.springframework.cloud.stream.function.StreamBridge.class);
+        org.mockito.Mockito.when(stream.send(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> {
+                    if (call.getArgument(1) instanceof io.mateu.workflow.dtos.events.integration.TaskStatusChanged reply) {
+                        sent.accept(reply);
+                    }
+                    return true;
+                });
+        var authorization = org.mockito.Mockito.mock(io.mateu.workflow.application.services.TaskAuthorization.class);
+        return new io.mateu.workflow.application.usecases.completetask.CompleteTaskUseCase(db, forms, stream,
+                org.mockito.Mockito.mock(io.mateu.workflow.application.out.FormsMetrics.class), authorization,
+                org.mockito.Mockito.mock(io.mateu.workflow.application.services.HumanTaskEvents.class),
+                new io.mateu.workflow.application.services.TaskInbox(db, forms, authorization));
+    }
+
+    private static io.mateu.workflow.application.usecases.completetask.CompleteTaskCommand deciding(String id, String decision) {
+        return new io.mateu.workflow.application.usecases.completetask.CompleteTaskCommand(id,
+                decision == null ? List.of() : List.of(new Value("decision", decision)));
+    }
+
+    private void withKeys(io.mateu.workflow.crypto.VariableEncryption keys) {
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(db, "encryption", new Object[] {keys});
+    }
+
+    /**
+     * Answers an open task already has — a task admin's correction in an earlier version, an application's draft —
+     * are nobody's submission: what its holder submits is what the process gets and what the record keeps. The same
+     * with the answers sealed and with a draft from before there was a key.
+     */
+    @Test
+    void whatTheHolderSubmitsReplacesADraft() {
+        var keys = new io.mateu.workflow.crypto.VariableEncryption(
+                new io.mateu.workflow.crypto.AesGcmVariableCodec("forms", java.util.Map.of("forms", new byte[32])));
+        for (var decision : new String[] {"REJECT", null}) {
+            for (var encryption : List.of(io.mateu.workflow.crypto.VariableEncryption.DISABLED, keys)) {
+                var what = decision + ", sealed: " + encryption.enabled();
+                withKeys(io.mateu.workflow.crypto.VariableEncryption.DISABLED);
+                db.save(task("t-draft").status(FormExecutionStatus.ASSIGNED).userId("alice")
+                        .values(List.of(new Value("decision", "APPROVE"))).build());
+                withKeys(encryption);
+                var sent = new ArrayList<io.mateu.workflow.dtos.events.integration.TaskStatusChanged>();
+
+                completing(sent::add).handle(deciding("t-draft", decision), ALICE);
+
+                var expected = decision == null ? List.<String>of() : List.of(decision);
+                assertThat(sent).as(what).singleElement().satisfies(reply -> assertThat(reply.variables())
+                        .extracting(io.mateu.workflow.dtos.Variable::value).isEqualTo(expected));
+                var closed = db.findById("t-draft").orElseThrow();
+                assertThat(closed.status()).as(what).isEqualTo(FormExecutionStatus.COMPLETED);
+                assertThat(closed.values()).as(what).extracting(Value::value).isEqualTo(expected);
+                assertThat(closed.submittedAt()).as(what).isNull();
+                withKeys(io.mateu.workflow.crypto.VariableEncryption.DISABLED);
+                assertThat(db.findById("t-draft").orElseThrow().values()).as(what).allSatisfy(stored ->
+                        assertThat(stored.value().startsWith("ec:enc:v1:forms:")).isEqualTo(encryption.enabled()));
+            }
+        }
+    }
+
+    /** A submission whose node stopped before it closed the task has its mark in the store, and is the one that counts. */
+    @Test
+    void anUnfinishedSubmissionIsKnownByItsMarkAndFinishedWithItsAnswers() {
+        db.save(task("t-half").status(FormExecutionStatus.ASSIGNED).userId("alice")
+                .values(List.of(new Value("decision", "DRAFT"))).build());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> completing(reply -> {
+            throw new StackOverflowError("the node stops here");
+        }).handle(deciding("t-half", "APPROVE"), ALICE)).isInstanceOf(StackOverflowError.class);
+        var half = db.findById("t-half").orElseThrow();
+        assertThat(half.isOpen()).isTrue();
+        assertThat(half.submittedAt()).isNotNull();
+        assertThat(half.values()).containsExactly(new Value("decision", "APPROVE"));
+
+        var sent = new ArrayList<io.mateu.workflow.dtos.events.integration.TaskStatusChanged>();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> completing(sent::add).handle(deciding("t-half", "REJECT"), ALICE))
+                .isInstanceOf(io.mateu.workflow.application.services.TaskActionRefusedException.class);
+
+        assertThat(sent).singleElement().satisfies(reply -> assertThat(reply.variables())
+                .extracting(io.mateu.workflow.dtos.Variable::value).containsExactly("APPROVE"));
+        var closed = db.findById("t-half").orElseThrow();
+        assertThat(closed.status()).isEqualTo(FormExecutionStatus.COMPLETED);
+        assertThat(closed.values()).containsExactly(new Value("decision", "APPROVE"));
+        assertThat(closed.submittedAt()).isNull();
+    }
+
+    private static void inAnotherThread(Runnable work) {
+        try {
+            java.util.concurrent.CompletableFuture.runAsync(work).get(60, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** As one request in one transaction; the MongoDB store has none, and runs it as it is. */
+    void inATransaction(Runnable work) {
+        new org.springframework.transaction.support.TransactionTemplate(
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class)).executeWithoutResult(s -> work.run());
+    }
+
+    /** As one request with open-in-view: one persistence context, no transaction around it. */
+    void inAPersistenceContext(Runnable work) {
+        var factory = context.getBean(jakarta.persistence.EntityManagerFactory.class);
+        var entityManager = factory.createEntityManager();
+        org.springframework.transaction.support.TransactionSynchronizationManager.bindResource(factory,
+                new org.springframework.orm.jpa.EntityManagerHolder(entityManager));
+        try {
+            work.run();
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.unbindResource(factory);
+            entityManager.close();
+        }
+    }
+
     @Test
     void everyAssignmentColumnRoundTrips() {
         var task = task("t-full").userId("alice").status(FormExecutionStatus.ASSIGNED)

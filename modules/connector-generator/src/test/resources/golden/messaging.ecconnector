@@ -10,6 +10,7 @@
 #   - Operation 'getMessage': cookie parameter 'session' is left out (cookie parameters are not supported; it is required, so add it to headers by hand).
 #   - The reference 'common.yaml#/components/schemas/Message' points outside the document and is not followed: what it describes is left untyped.
 #   - Operation 'uploadAttachment' is left out: its request body (multipart/form-data) is not one HTTP_CALL sends — JSON, form and text bodies are; send it with a worker.
+#   - Operation 'health': its response (text/plain) is not declared as JSON, so it has no outputs. A step reads it as text with output: { variable: "body" }.
 
 id: guest-messaging
 version: 1

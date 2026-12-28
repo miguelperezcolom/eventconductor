@@ -44,7 +44,7 @@ public class ExpireLockLeasesUseCase {
         for (var processId : renewed) {
             try {
                 if (stepOver.mayNotKnowItHasItsLock(processId)) {
-                    stepOver.handle(new io.mateu.workflow.application.usecases.process.stepover.StepOverProcessCommand(processId));
+                    stepOver.goOn(processId);
                 }
             } catch (RuntimeException e) {
                 log.warn("Process {} holds its lock but could not be stepped over; tried again when its lease is renewed",

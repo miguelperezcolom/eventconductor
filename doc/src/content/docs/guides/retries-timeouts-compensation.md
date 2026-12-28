@@ -373,7 +373,7 @@ why the step was cancelled.
 
 | The parent step was cancelled because… | The child |
 |---|---|
-| the parent is **rolling back** (a step failed and there is something to compensate), a `forEach` over `PROCESS` **failed fast**, an `XOR` join with `compensateLosers` abandoned its branch, or an `END` with `compensateAbandoned` cut its branch | is **rolled back**: what it has in flight is cancelled and its completed compensable steps are compensated, newest first. It ends `COMPENSATED` (`COMPENSATION_FAILED` if a compensation fails), also when it had nothing to undo. Its own children still running are rolled back the same way. |
+| the parent is **rolling back** (a step failed and there is something to compensate), a `forEach` over `PROCESS` **failed fast**, the step's [group](#step-groups-handle-a-failure-in-one-part-of-the-flow) **failed**, an `XOR` join with `compensateLosers` abandoned its branch, or an `END` with `compensateAbandoned` cut its branch | is **rolled back**: what it has in flight is cancelled and its completed compensable steps are compensated, newest first. It ends `COMPENSATED` (`COMPENSATION_FAILED` if a compensation fails), also when it had nothing to undo. Its own children still running are rolled back the same way. |
 | an **operator cancelled** the parent, an `END` without `compensateAbandoned` cut its branch, a `forEach` completed early (`completion: any` or a condition), or the parent failed with nothing to compensate | is **cancelled**, as before — nothing is undone. |
 
 A child is undone **once, by one side**:

@@ -121,7 +121,7 @@ public final class HttpStub {
         return this;
     }
 
-    /** Fails as an I/O error would (connection refused, timed out): retried when {@code retryOn} has {@code io}. */
+    /** Fails as an I/O error would (the answer lost, timed out): retried when {@code retryOn} has {@code io}. */
     public HttpStub thenIoError() {
         responses.add(new Response(0, "", Map.of(), true));
         return this;

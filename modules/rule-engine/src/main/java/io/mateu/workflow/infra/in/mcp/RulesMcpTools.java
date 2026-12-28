@@ -11,6 +11,7 @@ import io.mateu.workflow.application.usecases.deleterule.DeleteRuleUseCase;
 import io.mateu.workflow.application.usecases.gitimport.ImportRulesFromGitUseCase;
 import io.mateu.workflow.application.usecases.saverule.SaveRuleCommand;
 import io.mateu.workflow.application.usecases.saverule.SaveRuleUseCase;
+import io.mateu.workflow.domain.Rule;
 import io.mateu.workflow.mcp.McpSystemContext;
 import io.mateu.workflow.mcp.McpTools;
 import lombok.RequiredArgsConstructor;
@@ -68,21 +69,28 @@ public class RulesMcpTools implements McpTools, McpSystemContext {
                 .orElseThrow(() -> new IllegalArgumentException("Rule not found: " + id));
     }
 
-    @Tool(description = "Save (create or update) a rule definition given as JSON or YAML. Validates against the rule schema and returns the rule id.")
+    @Tool(description = "Save (create or update) a rule definition given as JSON or YAML. Validates against the rule schema and returns the rule id, followed by warnings when a cell probably does not say what was meant.")
     public String saveRule(String ruleDefinition) {
         log.info("Saving rule");
-        return saveRuleUseCase.handle(new SaveRuleCommand(ruleJsonMapper.toRule(ruleDefinition)));
+        var rule = ruleJsonMapper.toRule(ruleDefinition);
+        return saveRuleUseCase.handle(new SaveRuleCommand(rule)) + warnings(rule);
     }
 
-    @Tool(description = "Validate a rule definition given as JSON or YAML without saving it. Returns 'valid' or the list of violations.")
+    @Tool(description = "Validate a rule definition given as JSON or YAML without saving it. Returns 'valid' (followed by warnings, if any) or the list of violations.")
     public String validateRule(String ruleDefinition) {
         log.info("Validating rule");
         try {
-            ruleValidator.validate(ruleJsonMapper.toRule(ruleDefinition));
-            return "valid";
+            var rule = ruleJsonMapper.toRule(ruleDefinition);
+            ruleValidator.validate(rule);
+            return "valid" + warnings(rule);
         } catch (Exception e) {
             return e.getMessage();
         }
+    }
+
+    private String warnings(Rule rule) {
+        var warnings = ruleValidator.warnings(rule);
+        return warnings.isEmpty() ? "" : "\nWarnings:\n  - " + String.join("\n  - ", warnings);
     }
 
     @Tool(description = "Delete a rule definition by id")
@@ -94,7 +102,7 @@ public class RulesMcpTools implements McpTools, McpSystemContext {
 
     @Tool(description = "Evaluate a rule against a set of facts given as a JSON object (e.g. {\"order\": {\"total\": 200}}). Returns whether it matched and the produced outputs.")
     public String evaluateRule(String ruleId, String factsJson) {
-        log.info("Evaluating rule {} with facts {}", ruleId, factsJson);
+        log.info("Evaluating rule {}", ruleId);
         try {
             Map<String, Object> facts = objectMapper.readValue(factsJson, new TypeReference<>() {
             });

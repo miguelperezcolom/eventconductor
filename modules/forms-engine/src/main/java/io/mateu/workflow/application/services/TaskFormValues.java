@@ -17,8 +17,8 @@ import java.util.Map;
  * <p>A field takes, in this order: the answer already saved on the task; else the process variable
  * of the same id the task was created with — an {@code output} field shows it read-only, an input
  * field starts from it so the person corrects a value rather than typing it again; else, for a
- * {@code bool}, {@code false}, so an untouched checkbox submits an answer. A variable still sealed
- * (no key here to open it) is not shown: a form never displays an envelope.
+ * {@code bool}, {@code false}, so an untouched checkbox submits an answer. A variable or an answer
+ * still sealed (no key here to open it) is not shown: a form never displays an envelope.
  */
 public final class TaskFormValues {
 
@@ -38,7 +38,8 @@ public final class TaskFormValues {
         var answers = new HashMap<String, String>();
         if (task != null && task.values() != null) {
             task.values().stream()
-                    .filter(v -> v != null && v.name() != null && v.value() != null)
+                    .filter(v -> v != null && v.name() != null && v.value() != null
+                            && !VariableEnvelope.isSealed(v.value()))
                     .forEach(v -> answers.put(v.name(), v.value()));
         }
         var state = new LinkedHashMap<String, Object>();

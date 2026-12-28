@@ -8,7 +8,7 @@ It scales from a single JVM with no external dependencies up to a multi-pod Kube
 
 ## 1. Maven dependencies
 
-All artifacts are under `io.mateu.workflow` and share one version (2.60.0 at the time of writing —
+All artifacts are under `io.mateu.workflow` and share one version (2.61.0 at the time of writing —
 check Maven Central / `CHANGELOG.md` for the newest). Spring Boot 4.2, Java 21. There is no archetype
 or BOM: a project is a Spring Boot app with these dependencies.
 
@@ -1279,7 +1279,7 @@ and rate-limit permits.
   `jira` (issues.create/get/comment/transition/search; `site` input), `github` (issues.create/comment/update,
   actions.dispatchWorkflow), `stripe` (customers.create, paymentIntents.create/capture/cancel/retrieve,
   refunds.create; form-encoded, `Idempotency-Key` makes retries safe). Gmail send and Sheets append are not retried
-  blindly (`retryOn: []`). Guide: guides/connector-pack.
+  blindly (`retryOn: [connect]`: only what was not sent). Guide: guides/connector-pack.
   **Try a step** (`workflow.try.enabled`, default off; `workflow.try.required-roles`, falling back to
   `workflow.security.operations.required-roles`; `workflow.try.rate-limit-per-minute`, 30):
   `POST /workflow/api/try/step {definition (text or object), stepId, variables, mode: render|execute}` validates

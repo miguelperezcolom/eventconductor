@@ -23,7 +23,8 @@ import java.util.Set;
  * @param auth          a named auth profile ({@code workflow.http.auth.<name>}), or an inline block whose
  *                      credentials are {@code ${secret:NAME}} references only
  * @param retryOn       which failures the step's {@code retries} apply to: {@code 5xx}, {@code 4xx},
- *                      {@code io}, or specific codes; default {@code [5xx, io]}
+ *                      {@code io}, {@code connect} (the part of {@code io} where the request was not sent), or
+ *                      specific codes; default {@code [5xx, io]}
  * @param errorWhen     a JEXL over {@code {status, headers, body}} that fails a response the status accepted
  *                      (an API that answers {@code 200} with {@code ok: false}); final, code {@code HTTP_ERROR}
  * @param errors        named errors, checked in order on every response before the status: the first whose

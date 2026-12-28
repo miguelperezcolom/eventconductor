@@ -157,6 +157,16 @@ class LlmCallEdgesTest {
     }
 
     @Test
+    void aReplyWithoutAnAnswerFailsATextRequestAndIsRetryable() {
+        answer = prompt -> new ChatResponse(List.of());
+        assertThatThrownBy(() -> call("{\"connection\": \"c\", \"prompt\": \"x\", \"outputVariable\": \"a\"}"))
+                .isInstanceOfSatisfying(TaskFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo("LLM_ERROR");
+                    assertThat(failure.retryable()).isTrue();
+                });
+    }
+
+    @Test
     void anEmptyAnswerToAStructuredRequestIsInvalidAndRetryable() {
         answer = prompt -> new ChatResponse(List.of());
         assertThatThrownBy(() -> call("{\"connection\": \"c\", \"prompt\": \"x\", \"responseSchema\": " + SCHEMA + "}"))

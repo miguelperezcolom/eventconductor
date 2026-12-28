@@ -4,6 +4,7 @@ import io.mateu.workflow.infra.in.async.processdomainevent.ProcessDomainEventCom
 import io.mateu.workflow.infra.in.async.processdomainevent.ProcessDomainEventUseCase;
 import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventCommand;
 import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase;
+import io.mateu.workflow.crypto.UnknownEncryptionKeyException;
 import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.dtos.TraceContext;
 import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
@@ -106,10 +107,30 @@ public class OrchestratorKafkaConsumerConfig {
         this.protection = protection;
     }
 
+    /** Where an event waits for an encryption key that is missing. Absent without a database, and in hand-built instances. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.infra.out.async.EventsWaitingForTheirKey waiting;
+
     @Bean
     public Consumer<Message<List<DomainEvent>>> consumeOutbox() {
-        return message -> perProcess(withDeliveryIds(message, message.getPayload()), RecordPositions.of(message), event ->
-                processDomainEventUseCase.handle(new ProcessDomainEventCommand(protection.openEvent(event))), "outbox");
+        return message -> perProcess(withDeliveryIds(message, message.getPayload()), RecordPositions.of(message),
+                this::handleOwn, "outbox");
+    }
+
+    private void handleOwn(DomainEvent event) {
+        processDomainEventUseCase.handle(new ProcessDomainEventCommand(protection.openEvent(event)));
+    }
+
+    private void handleFromOutside(DomainEvent event) {
+        processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(event));
+    }
+
+    /**
+     * Handles an event that waited for its key as its consumer would have. Throws what makes it wait longer: the key
+     * that is still missing ({@link UnknownEncryptionKeyException#behind}), or a retryable failure.
+     */
+    public void handleAgain(DomainEvent event, String source) {
+        processGroup(List.of(event), "outbox".equals(source) ? this::handleOwn : this::handleFromOutside, source);
     }
 
     /**
@@ -122,8 +143,7 @@ public class OrchestratorKafkaConsumerConfig {
     @Bean
     public Consumer<Message<List<DomainEvent>>> consumeUpstream() {
         return message -> perProcess(withDeliveryIds(message, admitted(message, withRecordTraceContexts(message), "upstream")),
-                RecordPositions.of(message), event ->
-                processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(event)), "upstream");
+                RecordPositions.of(message), this::handleFromOutside, "upstream");
     }
 
     /**
@@ -235,7 +255,7 @@ public class OrchestratorKafkaConsumerConfig {
     @Bean
     public Consumer<Message<List<DomainEvent>>> consumeMessages() {
         return message -> perProcess(withDeliveryIds(message, admitted(message, message.getPayload(), "messages")), RecordPositions.of(message),
-                event -> processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(event)), "messages");
+                this::handleFromOutside, "messages");
     }
 
     /**
@@ -263,6 +283,10 @@ public class OrchestratorKafkaConsumerConfig {
      * failed group's first belongs to a group that has already committed or parked. Records after it
      * that did commit are redone, which the handlers' idempotence makes harmless.
      *
+     * <p>An event whose process does not open without a missing key does not hold the partition, nor is it lost: it is stored with
+     * what follows it for its process ({@link io.mateu.workflow.infra.out.async.EventsWaitingForTheirKey}), and so
+     * is what comes later while it waits. An event that does not open though its process does is parked, and holds nothing.
+     *
      * <p>With {@link #processParallelism} above 1 the groups commit concurrently; every group runs
      * before the failure is reported, and the earliest failed group is the one named.
      */
@@ -280,12 +304,15 @@ public class OrchestratorKafkaConsumerConfig {
                     ? " unkeyed-" + i
                     : event.partitionKey();
             var index = i;
-            byProcess.computeIfAbsent(key, k -> new Group(index)).events.add(event);
+            var group = byProcess.computeIfAbsent(key, k -> new Group(index));
+            group.events.add(event);
+            group.indexes.add(index);
         }
+        markThoseBehindAWaitingOne(byProcess, source);
         if (processExecutor == null) {
             for (var group : byProcess.values()) {
                 try {
-                    processGroup(group.events, handle, source);
+                    processOrSetAside(group, positions, handle, source);
                 } catch (RuntimeException retryable) {
                     throw positions.failedAt(group.firstIndex, retryable, source);
                 }
@@ -299,10 +326,105 @@ public class OrchestratorKafkaConsumerConfig {
     static final class Group {
         final int firstIndex;
         final List<DomainEvent> events = new ArrayList<>();
+        final List<Integer> indexes = new ArrayList<>();
+        /** Whether earlier events of the process, from the same topic, wait for their key. */
+        boolean behind;
 
         Group(int firstIndex) {
             this.firstIndex = firstIndex;
         }
+    }
+
+    private boolean waitsForKeys() {
+        return waiting != null && waiting.active();
+    }
+
+    private void markThoseBehindAWaitingOne(Map<String, Group> byProcess, String source) {
+        if (!waitsForKeys()) {
+            return;
+        }
+        var keys = byProcess.entrySet().stream().filter(e -> e.getValue().events.getFirst().partitionKey() != null)
+                .map(Map.Entry::getKey).toList();
+        if (!keys.isEmpty()) {
+            waiting.waiting(source, keys).forEach(key -> byProcess.get(key).behind = true);
+        }
+    }
+
+    private void processOrSetAside(Group group, RecordPositions positions, Consumer<DomainEvent> handle, String source) {
+        int from = 0;
+        if (!group.behind) {
+            try {
+                processGroup(group.events, handle, source);
+                return;
+            } catch (KeyMissingException e) {
+                from = e.index;
+                io.mateu.workflow.application.services.MissingKeyWarnings.warn(log, "An event from " + source + " of process "
+                        + group.events.get(from).partitionKey(), e.missing);
+            }
+        }
+        var rest = new ArrayList<io.mateu.workflow.infra.out.async.EventsWaitingForTheirKey.Arrived>();
+        for (int i = from; i < group.events.size(); i++) {
+            if (!isDeadlineCheck(group.events.get(i))) {
+                rest.add(new io.mateu.workflow.infra.out.async.EventsWaitingForTheirKey.Arrived(group.events.get(i), positions.placeOf(group.indexes.get(i))));
+            }
+        }
+        if (!rest.isEmpty()) {
+            keep(source, rest);
+        }
+    }
+
+    /**
+     * What a scan of the engine asks for as long as the step is due. It is not kept: there would be one more with each
+     * scan, and once the process opens, the answers that wait for it come before its deadlines.
+     */
+    private static boolean isDeadlineCheck(DomainEvent event) {
+        return event instanceof io.mateu.workflow.dtos.events.integration.TimeoutCheckRequested
+                || event instanceof io.mateu.workflow.dtos.events.integration.TimerCheckRequested
+                || event instanceof io.mateu.workflow.dtos.events.integration.RetryDueCheckRequested;
+    }
+
+    /** Stores what waits. An event the database does not take is parked, as one that cannot be handled. */
+    private void keep(String source, List<io.mateu.workflow.infra.out.async.EventsWaitingForTheirKey.Arrived> events) {
+        try {
+            waiting.add(source, events);
+        } catch (RuntimeException e) {
+            if (io.mateu.workflow.application.services.EventFailures.isRetryable(e)) {
+                throw e;
+            }
+            if (events.size() == 1) {
+                deadLetterPublisher.park(events.getFirst().event(), e, source);
+                return;
+            }
+            events.forEach(arrived -> keep(source, List.of(arrived)));
+        }
+    }
+
+    /** One event of a slice needs a key that is missing here. Those before it are handled; it and the rest are not. */
+    private static final class KeyMissingException extends RuntimeException {
+        final int index;
+        final UnknownEncryptionKeyException missing;
+
+        KeyMissingException(int index, UnknownEncryptionKeyException missing) {
+            super(missing.getMessage(), missing);
+            this.index = index;
+            this.missing = missing;
+        }
+    }
+
+    private UnknownEncryptionKeyException missingKey(List<DomainEvent> group, RuntimeException failure) {
+        if (!waitsForKeys()) {
+            return null;
+        }
+        if (group.size() == 1) {
+            try {
+                protection.openEvent(group.getFirst());
+            } catch (UnknownEncryptionKeyException itself) {
+                return waiting.itsProcessIsClosed(group.getFirst()) ? itself : null;
+            } catch (RuntimeException e) {
+                return null; // it does not open for another reason, which no key mends
+            }
+        }
+        return UnknownEncryptionKeyException.behind(failure);
     }
 
     /**
@@ -319,7 +441,11 @@ public class OrchestratorKafkaConsumerConfig {
                         handle.accept(event);
                     }));
         } catch (RuntimeException e) {
-            if (io.mateu.workflow.application.services.EventFailures.isRetryable(e)) {
+            var missing = missingKey(group, e);
+            if (missing != null && group.size() == 1) {
+                throw new KeyMissingException(0, missing);
+            }
+            if (missing == null && io.mateu.workflow.application.services.EventFailures.isRetryable(e)) {
                 // The environment, not the event: let it out so the record is redelivered rather
                 // than committed over work that never happened. Handlers are idempotent, so
                 // repeating the slices that did commit is harmless.
@@ -328,7 +454,13 @@ public class OrchestratorKafkaConsumerConfig {
             if (group.size() > 1) {
                 // One of them is defective, and the transaction they shared took the others down with it.
                 // Each goes again on its own, so only the one that fails by itself is parked.
-                group.forEach(event -> processGroup(List.of(event), handle, source));
+                for (int i = 0; i < group.size(); i++) {
+                    try {
+                        processGroup(List.of(group.get(i)), handle, source);
+                    } catch (KeyMissingException behindIt) {
+                        throw new KeyMissingException(i, behindIt.missing);
+                    }
+                }
                 return;
             }
             if (group.getFirst() instanceof io.mateu.workflow.dtos.events.integration.TaskStatusChanged reply
@@ -362,7 +494,7 @@ public class OrchestratorKafkaConsumerConfig {
                                          Consumer<DomainEvent> handle, String source) {
         var futures = new LinkedHashMap<Group, Future<?>>();
         for (var group : groups) {
-            futures.put(group, processExecutor.submit(() -> processGroup(group.events, handle, source)));
+            futures.put(group, processExecutor.submit(() -> processOrSetAside(group, positions, handle, source)));
         }
         Group earliest = null;
         RuntimeException failure = null;
@@ -397,9 +529,9 @@ public class OrchestratorKafkaConsumerConfig {
      * that is right whenever no record was dropped, and if the error handler cannot find it in the
      * batch it redelivers the whole batch — later, with back-off, never discarded.
      */
-    record RecordPositions(List<?> topics, List<?> partitions, List<?> offsets, int size) {
+    record RecordPositions(List<?> topics, List<?> partitions, List<?> offsets, List<?> times, int size) {
 
-        static final RecordPositions NONE = new RecordPositions(null, null, null, 0);
+        static final RecordPositions NONE = new RecordPositions(null, null, null, null, 0);
 
         static RecordPositions of(Message<? extends List<?>> message) {
             var headers = message.getHeaders();
@@ -407,6 +539,7 @@ public class OrchestratorKafkaConsumerConfig {
                     headers.get(KafkaHeaders.RECEIVED_TOPIC) instanceof List<?> t ? t : null,
                     headers.get(KafkaHeaders.RECEIVED_PARTITION) instanceof List<?> p ? p : null,
                     headers.get(KafkaHeaders.OFFSET) instanceof List<?> o ? o : null,
+                    headers.get(KafkaHeaders.RECEIVED_TIMESTAMP) instanceof List<?> t ? t : null,
                     message.getPayload().size());
         }
 
@@ -419,6 +552,12 @@ public class OrchestratorKafkaConsumerConfig {
             var ids = new ArrayList<String>(size);
             for (int i = 0; i < size; i++) ids.add(topics.get(i) + "-" + partitions.get(i) + "@" + offsets.get(i));
             return ids;
+        }
+
+        /** The record of one event and its time (a topic created anew repeats offsets); null when it is not known. */
+        String placeOf(int index) {
+            var places = deliveryIds();
+            return places == null || times == null || times.size() != size ? null : places.get(index) + "/" + times.get(index);
         }
 
         BatchListenerFailedException failedAt(int index, RuntimeException cause, String source) {

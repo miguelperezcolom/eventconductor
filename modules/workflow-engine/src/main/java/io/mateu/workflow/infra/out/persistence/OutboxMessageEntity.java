@@ -84,7 +84,10 @@ public class OutboxMessageEntity {
     @Column(name = "partition_key")
     private String partitionKey;
 
-    /** The pod whose inline drive claimed this row ({@link OutboxMessageStatus#InlineClaimed}); null otherwise. */
+    /**
+     * The pod whose inline drive claimed this row ({@link OutboxMessageStatus#InlineClaimed}), or the topic it came
+     * from ({@link OutboxMessageStatus#WaitingForKey}); null otherwise.
+     */
     @Column(name = "claimed_by", length = 64)
     private String claimedBy;
 

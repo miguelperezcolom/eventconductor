@@ -89,9 +89,7 @@ public final class ManagedSchema {
         var vendor = Vendor.of(dataSource);
         var location = vendor.location(this.location);
         vendor.requireFlywaySupport(engine);
-        if (vendor == Vendor.MARIADB) {
-            warnUnlessReadCommitted(dataSource);
-        }
+        warnUnlessReadCommitted(dataSource);
         // The engine's own classloader rather than the thread context one: the migrations are
         // resources of the engine jar, and this has to resolve the same way whether the engine is
         // on a plain classpath, inside a Boot fat jar, or in a host application's module layer.
@@ -162,19 +160,20 @@ public final class ManagedSchema {
     }
 
     /**
-     * MariaDB's default isolation is REPEATABLE READ. A transaction there does not see what others commit after its
-     * first read, and its gap locks make the engine's concurrent claims ({@code FOR UPDATE SKIP LOCKED} on the outbox
-     * and the HTTP task queue) deadlock each other under load. PostgreSQL and Oracle default to READ COMMITTED, which
-     * is what the engine is written for.
+     * The engine is written for READ COMMITTED, PostgreSQL's and Oracle's default. MariaDB's is REPEATABLE READ, and any
+     * database can be set to it. A transaction there does not see what others commit after its first read; on MariaDB
+     * its gap locks also make the engine's concurrent claims ({@code FOR UPDATE SKIP LOCKED} on the outbox and the HTTP
+     * task queue) deadlock each other under load.
      */
     private void warnUnlessReadCommitted(DataSource dataSource) {
         try (var connection = dataSource.getConnection()) {
             if (connection.getTransactionIsolation() != java.sql.Connection.TRANSACTION_READ_COMMITTED) {
-                log.warn("EventConductor on MariaDB needs READ COMMITTED transactions, the isolation it is written for. In "
-                        + "REPEATABLE READ, MariaDB's default, a transaction does not see what others have stored since it "
-                        + "began: a process can stop for good, waiting for a lock or a message that is there already, and "
-                        + "concurrent claims deadlock each other. Set spring.datasource.hikari.transaction-isolation="
-                        + "TRANSACTION_READ_COMMITTED (or transaction-isolation=READ-COMMITTED on the server).");
+                log.warn("EventConductor {} needs READ COMMITTED transactions, the isolation it is written for, and this "
+                        + "database gives it another. In REPEATABLE READ (MariaDB's default) and SERIALIZABLE a transaction does "
+                        + "not see what others have stored since it began: a process can stop for good, waiting for a lock or a "
+                        + "message that is there already, and concurrent work is refused and repeated. Set "
+                        + "spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED (DB_TRANSACTION_ISOLATION in "
+                        + "the standalone apps), or READ COMMITTED as the default of the server.", engine);
             }
         } catch (java.sql.SQLException e) {
             log.debug("Could not read the transaction isolation", e);

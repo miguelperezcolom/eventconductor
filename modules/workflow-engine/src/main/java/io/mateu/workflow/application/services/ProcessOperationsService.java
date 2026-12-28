@@ -186,6 +186,38 @@ public class ProcessOperationsService {
         authorizeExistingTest(process, caller);
     }
 
+    /**
+     * {@code caller} as the command that picks this process up carries them, for the node that carries it out to
+     * judge what that does to the process that started it: only when there is one, and namespaces or flow
+     * authorization are on. Otherwise null: nobody reads it, and a node of a release before the field takes a signed
+     * command for a forged one when it brings it. A process this node does not hold may have a parent.
+     */
+    public AuthorizationContext asking(String processId, AuthorizationContext caller) {
+        if (caller == null || !access().enforcing()) {
+            return null;
+        }
+        var child = processRepository.findById(processId).map(process -> process.getParentStepExecutionId() != null).orElse(true);
+        return child ? AuthorizationContext.carried(caller) : null;
+    }
+
+    /**
+     * For a door that leaves to the engine what a command does not apply to (the console): refuses to pick up a child
+     * whose parent does not go on with it, which the engine would only do later, and leaves a line in its log. To be
+     * asked after {@link #authorizeCommand}.
+     *
+     * @param stepExecutionId the step to be retried; null for the whole process
+     * @throws ProcessStateConflictException with what to do instead
+     */
+    public void refusePickUpNotApplied(String processId, String stepExecutionId, String operation, AuthorizationContext caller) {
+        var process = pickUpChildService == null ? null : processRepository.findById(processId).orElse(null);
+        var why = process == null ? null : pickUpChildService.whyNot(process, caller);
+        if (why != null) {
+            pickUpChildService.recordRefusal(process, stepExecutionId, operation, caller, why);
+            throw new ProcessStateConflictException(processId, stepExecutionId == null ? operation : "retry a step of",
+                    process.getStatus(), why);
+        }
+    }
+
     /** A test run's frozen requirements; reuses the process {@link #ref} already loaded. */
     private void authorizeExistingTest(ProcessRef process, AuthorizationContext caller) {
         if (process.local() != null && process.local().isTestRun()) authorizeRead(process.local(), caller);
@@ -484,14 +516,16 @@ public class ProcessOperationsService {
      *                                       not revive — see {@code ProcessOperationRules#whyNotRevive}
      */
     public void retry(String processId, AuthorizationContext caller) {
-        request(processId, "retry", RetryProcessUseCase::acceptsFrom, RetryProcessRequested::new, caller,
-                this::whyNotRevive);
+        request(processId, "retry", RetryProcessUseCase::acceptsFrom,
+                id -> new RetryProcessRequested(id, asking(id, caller)), caller,
+                (process, steps) -> whyNotRevive(process, steps, caller));
     }
 
     /** @throws ProcessStateConflictException as {@link #retry} */
     public void restart(String processId, AuthorizationContext caller) {
-        request(processId, "restart", RestartProcessUseCase::acceptsFrom, RestartProcessRequested::new, caller,
-                this::whyNotRevive);
+        request(processId, "restart", RestartProcessUseCase::acceptsFrom,
+                id -> new RestartProcessRequested(id, asking(id, caller)), caller,
+                (process, steps) -> whyNotRevive(process, steps, caller));
     }
 
     /**
@@ -509,8 +543,8 @@ public class ProcessOperationsService {
                         + "' has no step execution '" + stepExecutionId + "'."));
         authorize(process.workflowDefinitionId(), caller, "retry a step of process '" + processId + "'");
         authorizeExistingTest(process, caller);
-        refuseStepRetryNotApplied(process, step);
-        commandDispatcher.dispatch(new RetryStepExecutionRequested(stepExecutionId, processId));
+        refuseStepRetryNotApplied(process, step, caller);
+        commandDispatcher.dispatch(new RetryStepExecutionRequested(stepExecutionId, processId, asking(processId, caller)));
     }
 
     /**
@@ -520,16 +554,17 @@ public class ProcessOperationsService {
      *
      * @throws ProcessStateConflictException as {@link #retryStep}
      */
-    public void refuseStepRetryNotApplied(String processId, String stepExecutionId) {
+    public void refuseStepRetryNotApplied(String processId, String stepExecutionId, AuthorizationContext caller) {
         var local = processRepository.findById(processId).orElse(null);
         var step = local == null ? null : stepExecutionRepository.findById(stepExecutionId)
                 .filter(found -> processId.equals(found.getProcessId())).orElse(null);
         if (step != null) {
-            refuseStepRetryNotApplied(new ProcessRef(processId, local.getWorkflowDefinitionId(), local.getStatus(), local), step);
+            refuseStepRetryNotApplied(new ProcessRef(processId, local.getWorkflowDefinitionId(), local.getStatus(), local), step,
+                    caller);
         }
     }
 
-    private void refuseStepRetryNotApplied(ProcessRef process, StepExecution step) {
+    private void refuseStepRetryNotApplied(ProcessRef process, StepExecution step, AuthorizationContext caller) {
         var processId = process.id();
         var stepExecutionId = step.getId();
         if (!RetryStepExecutionUseCase.retriesStepFrom(step.getStatus())) {
@@ -552,7 +587,7 @@ public class ProcessOperationsService {
                         + " failed";
             }
             if (why == null) {
-                why = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, local);
+                why = whyNotPickUp(local, caller);
             }
             if (why != null) {
                 throw new ProcessStateConflictException(processId, "retry step '" + stepExecutionId + "'",
@@ -561,10 +596,25 @@ public class ProcessOperationsService {
         }
     }
 
-    private String whyNotRevive(Process process, List<StepExecution> steps) {
+    private String whyNotRevive(Process process, List<StepExecution> steps, AuthorizationContext caller) {
         var why = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.whyNotRevive(process, steps);
-        return why != null ? why
-                : io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process);
+        return why != null ? why : whyNotPickUp(process, caller);
+    }
+
+    private io.mateu.workflow.application.usecases.process.parentnotify.PickUpChildService pickUpChildService;
+
+    /** Optional, so the engine's narrower test wirings need not build it; every application has it. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPickUpChildService(
+            io.mateu.workflow.application.usecases.process.parentnotify.PickUpChildService pickUpChildService) {
+        this.pickUpChildService = pickUpChildService;
+    }
+
+    /** Why a child process that stopped is not picked up: what its parent waits for, or no longer does. */
+    private String whyNotPickUp(Process process, AuthorizationContext caller) {
+        return pickUpChildService == null
+                ? io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process)
+                : pickUpChildService.whyNot(process, caller);
     }
 
     // ── Manual operations (instance modification) ────────────────────────────────────────────────
@@ -644,7 +694,12 @@ public class ProcessOperationsService {
                     .filter(found -> processId.equals(found.getProcessId()))
                     .orElseThrow(() -> new ProcessNotFoundException("Process '" + processId
                             + "' has no step execution '" + stepExecutionId + "'."));
-            var why = rules.whyNotCompleteStep(local, step, stepExecutionRepository.findByProcess(local));
+            var steps = stepExecutionRepository.findByProcess(local);
+            var why = rules.whyNotCompleteStep(local, step, steps);
+            if (why == null && io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
+                    .reopensTheProcess(local, step, steps)) {
+                why = whyNotPickUp(local, caller);
+            }
             if (why != null) {
                 throw new ProcessStateConflictException(processId, "complete step '" + stepExecutionId + "' of",
                         process.status(), why);
@@ -657,7 +712,7 @@ public class ProcessOperationsService {
         }
         commandDispatcher.dispatch(new io.mateu.workflow.dtos.events.integration.CompleteStepManuallyRequested(processId,
                 stepExecutionId, io.mateu.workflow.application.usecases.process.operate.OperationVariables.toWire(outputs),
-                reason.strip(), subject(caller)));
+                reason.strip(), subject(caller), asking(processId, caller)));
     }
 
     /**
@@ -689,6 +744,10 @@ public class ProcessOperationsService {
                 throw new ProcessStateConflictException(processId, "retry from step '" + stepId + "'", process.status(),
                         refused.getMessage());
             }
+            var why = whyNotPickUp(local, caller);
+            if (why != null) {
+                throw new ProcessStateConflictException(processId, "retry from step '" + stepId + "'", process.status(), why);
+            }
         } else {
             var why = liveOrWhy(process.status());
             if (why != null) {
@@ -696,7 +755,7 @@ public class ProcessOperationsService {
             }
         }
         commandDispatcher.dispatch(new io.mateu.workflow.dtos.events.integration.RetryFromStepRequested(processId, stepId,
-                reason.strip(), subject(caller)));
+                reason.strip(), subject(caller), asking(processId, caller)));
     }
 
     // ── Migration (2.31) ──────────────────────────────────────────────────────────────────────────

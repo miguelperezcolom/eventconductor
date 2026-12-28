@@ -180,6 +180,179 @@ class CachingRuleSourceTest {
         assertThat(delegate.findAllCalls).hasValue(3);
     }
 
+    /** A source whose catalog, once {@code hangs}, answers only when it is let go. */
+    private static class HangingSource extends CountingSource {
+        final java.util.concurrent.CountDownLatch letGo = new java.util.concurrent.CountDownLatch(1);
+        volatile boolean hangs;
+
+        @Override
+        public List<Rule> findAll() {
+            var hanging = hangs;
+            var answer = super.findAll();
+            if (hanging) {
+                try {
+                    letGo.await(60, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return List.copyOf(rules);
+            }
+            return answer;
+        }
+    }
+
+    /** A catalog that takes the connection and does not answer held every evaluation for as long as it hung. */
+    @Test
+    void evaluationsGoOnWithTheRulesHeldWhileTheCatalogDoesNotAnswer() throws Exception {
+        var delegate = new HangingSource();
+        var clock = new MutableClock();
+        var cache = new CachingRuleSource(delegate, Duration.ofMinutes(5), clock);
+        cache.findAll();
+        delegate.hangs = true;
+        delegate.rules.add(rule("r2"));
+        clock.now = clock.now.plus(Duration.ofMinutes(6));
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            var evaluations = new ArrayList<java.util.concurrent.Future<Optional<Rule>>>();
+            for (int i = 0; i < 200; i++) {
+                evaluations.add(pool.submit(() -> cache.findById("r1")));
+            }
+            for (var evaluation : evaluations) {
+                assertThat(evaluation.get(30, java.util.concurrent.TimeUnit.SECONDS)).isPresent();
+            }
+            // One request to the catalog, not one per evaluation, and it is still waiting.
+            assertThat(delegate.findAllCalls).hasValue(2);
+            assertThat(cache.findAll()).hasSize(1);
+        } finally {
+            delegate.letGo.countDown();
+            pool.shutdownNow();
+        }
+        // What it answers in the end is what is used from then on.
+        var deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (cache.findAll().size() < 2 && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertThat(cache.findAll()).hasSize(2);
+        assertThat(delegate.findAllCalls).hasValue(2);
+    }
+
+    /** A rule the cache does not hold needs the catalog, but no longer than any other evaluation waits for it. */
+    @Test
+    void aRuleNotHeldIsNotWaitedForLongerThanAReloadAndIsHeldWhenItComes() throws Exception {
+        var letGo = new java.util.concurrent.CountDownLatch(1);
+        var asked = new AtomicInteger();
+        var delegate = new CountingSource() {
+            @Override
+            public Optional<Rule> findById(String id) {
+                asked.incrementAndGet();
+                try {
+                    letGo.await(60, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return super.findById(id);
+            }
+        };
+        var cache = new CachingRuleSource(delegate, Duration.ofMinutes(5), new MutableClock());
+        cache.findAll();
+        delegate.rules.add(rule("new"));
+        var evaluator = new io.mateu.workflow.application.services.RuleEvaluator(cache);
+        try {
+            for (int i = 0; i < 2; i++) {
+                assertThatThrownBy(() -> evaluator.evaluate("new", java.util.Map.of()))
+                        .isInstanceOfSatisfying(io.mateu.workflow.application.services.RuleUnreadableException.class,
+                                e -> assertThat(e.retryable()).isTrue())
+                        .hasMessageContaining("new").hasMessageContaining("has not answered");
+            }
+            // The second one waited for the request of the first.
+            assertThat(asked).hasValue(1);
+            assertThat(cache.findById("r1")).isPresent();
+        } finally {
+            letGo.countDown();
+        }
+        var deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (cache.findAll().size() < 2 && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertThat(evaluator.evaluate("new", java.util.Map.of()).matched()).isTrue();
+        assertThat(asked).hasValue(1);
+    }
+
+    /** The answer was read before the event that says what changed. */
+    @Test
+    void aSlowAnswerDoesNotUndoWhatAnEventSaidMeanwhile() throws Exception {
+        for (var removed : java.util.List.of(true, false)) {
+            var read = new java.util.concurrent.CountDownLatch(1);
+            var letGo = new java.util.concurrent.CountDownLatch(1);
+            var asked = new AtomicInteger();
+            var old = rule("new");
+            var delegate = new CountingSource() {
+                @Override
+                public Optional<Rule> findById(String id) {
+                    if (asked.incrementAndGet() > 1) {
+                        return Optional.empty();
+                    }
+                    read.countDown();
+                    try {
+                        letGo.await(60, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return Optional.of(old);
+                }
+            };
+            var cache = new CachingRuleSource(delegate, Duration.ZERO, new MutableClock());
+            cache.findAll();
+            var asking = new Thread(() -> {
+                try {
+                    cache.findById("new");
+                } catch (RuntimeException tooSlow) {
+                    // it can be tried again
+                }
+            });
+            asking.start();
+            read.await(60, java.util.concurrent.TimeUnit.SECONDS);
+            var newer = rule("new");
+            if (removed) {
+                cache.invalidate("new");
+            } else {
+                cache.put(newer);
+            }
+            letGo.countDown();
+            asking.join(60_000);
+            Thread.sleep(300);
+
+            if (removed) {
+                assertThat(cache.findById("new")).isEmpty();
+            } else {
+                assertThat(cache.findById("new")).containsSame(newer);
+            }
+        }
+    }
+
+    /** With nothing loaded there is nothing to go on with: everyone waits for the first answer. */
+    @Test
+    void theFirstLoadIsWaitedFor() throws Exception {
+        var delegate = new HangingSource();
+        delegate.hangs = true;
+        var cache = new CachingRuleSource(delegate, Duration.ofMinutes(5), new MutableClock());
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> cache.findById("r1"));
+            var second = pool.submit(() -> cache.findById("r1"));
+            Thread.sleep(CachingRuleSource.WAIT_FOR_RELOAD.toMillis() + 200);
+            assertThat(first.isDone()).isFalse();
+            assertThat(second.isDone()).isFalse();
+            delegate.letGo.countDown();
+            assertThat(first.get(30, java.util.concurrent.TimeUnit.SECONDS)).isPresent();
+            assertThat(second.get(30, java.util.concurrent.TimeUnit.SECONDS)).isPresent();
+            assertThat(delegate.findAllCalls).hasValue(1);
+        } finally {
+            delegate.letGo.countDown();
+            pool.shutdownNow();
+        }
+    }
+
     @Test
     void aCacheThatNeverLoadedHasNothingToServeAndFails() {
         var delegate = new CountingSource();

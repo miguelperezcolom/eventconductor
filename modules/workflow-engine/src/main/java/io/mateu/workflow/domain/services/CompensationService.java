@@ -221,9 +221,13 @@ public class CompensationService {
                     }
                 }
                 case CREATED -> {
-                    return new Decision(Outcome.RUN, compensation, compensable.units(),
-                            sharedCompensations.contains(compensable.step().compensationStepId())
-                                    || compensable.units().size() < unitsByStep.get(compensable.execution().getStepId()).size());
+                    // All of them, unless it ran before and was cancelled half way.
+                    var notUndone = notYetUndone(compensable, undone);
+                    if (!notUndone.isEmpty()) {
+                        return new Decision(Outcome.RUN, compensation, notUndone,
+                                sharedCompensations.contains(compensable.step().compensationStepId())
+                                        || notUndone.size() < unitsByStep.get(compensable.execution().getStepId()).size());
+                    }
                 }
                 // AWAITING_RETRY is a compensation waiting out its own backoff before retrying —
                 // still in flight, so wait for it, exactly like PENDING/RUNNING.
@@ -287,7 +291,8 @@ public class CompensationService {
      * COMPLETED arrived after the rollback had cancelled it. A run over several units records the
      * units it undid; a single run (an ordinary step's compensation, which runs once) and a run started
      * by an engine that did not record them covered every unit that had completed by the time it
-     * started. A run that failed and whose fallback completed counts as one that undid its units.
+     * started. A run that failed and whose fallback completed counts as one that undid its units, and one
+     * that was cut short undid the units whose iteration completed.
      */
     private static List<StepExecution> notYetUndone(Compensable compensable, Undone undone) {
         return compensable.units().stream()
@@ -314,8 +319,13 @@ public class CompensationService {
         Undone(List<StepExecution> executions, java.util.Set<String> compensations) {
             var byStepId = StepGroups.byStepId(StepExecutions.current(executions));
             for (var run : executions) {
-                if (!compensations.contains(run.getStepId()) || run.isIteration() || run.getStatus() != StepExecutionStatus.COMPLETED
-                        && !StepGroups.settledByFallback(run, byStepId)) {
+                if (!compensations.contains(run.getStepId()) || run.isIteration()
+                        // Of a run of the process a restart threw away: a step keeps its id when it runs again.
+                        || StepExecution.LOOP_DISCARDED.equals(run.getLoopDecision())) {
+                    continue;
+                }
+                if (run.getStatus() != StepExecutionStatus.COMPLETED && !StepGroups.settledByFallback(run, byStepId)) {
+                    addWhatItGotTo(run, executions);
                     continue;
                 }
                 var of = run.compensatedStepId();
@@ -332,6 +342,18 @@ public class CompensationService {
                     runs.timed().add(new Timed(run, of));
                 }
             }
+        }
+
+        private void addWhatItGotTo(StepExecution cutShort, List<StepExecution> executions) {
+            var ids = cutShort.compensatedUnitIdsInOrder();
+            if (ids == null) {
+                return;
+            }
+            StepExecutions.iterationsOf(cutShort, executions).stream()
+                    .filter(run -> run.getStatus() == StepExecutionStatus.COMPLETED && run.getItemIndex() < ids.size())
+                    .forEach(run -> byCompensation.computeIfAbsent(cutShort.getStepId(),
+                            k -> new Runs(new java.util.HashSet<>(), new java.util.ArrayList<>()))
+                            .unitIds().add(ids.get(run.getItemIndex())));
         }
 
         boolean covers(String compensationStepId, StepExecution unit) {

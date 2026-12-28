@@ -176,9 +176,10 @@ public class UpdateStepExecutionUseCase {
      *       failed, while the iteration's work was under way;</li>
      *   <li>an <b>ordinary step</b> the flow cancelled while it ran: a sibling branch failed and the
      *       rollback, once done, cancelled what was still in flight; another branch reached END; or
-     *       an XOR join with {@code compensateLosers} went on with another branch. Not when an operator
-     *       cancelled the process — a cancellation is not a rollback, it compensates nothing.</li>
+     *       an XOR join with {@code compensateLosers} went on with another branch.</li>
      * </ul>
+     *
+     * <p>Neither when an operator cancelled the process: a cancellation is not a rollback, it compensates nothing.
      *
      * <p>The run is kept as a completed one; the saga's rollback (a failed process) or the cleanup of
      * abandoned branches (one that did not fail) then compensates it. Only the attempt that was
@@ -197,8 +198,8 @@ public class UpdateStepExecutionUseCase {
                 || (command.attempt() != null && command.attempt() != execution.getDispatchCount())) {
             return false;
         }
-        if (!execution.isIteration() && (execution.isContainer() || processStatus == null
-                || processStatus == io.mateu.workflow.domain.aggregates.ProcessStatus.CANCELLED)) {
+        if (processStatus == io.mateu.workflow.domain.aggregates.ProcessStatus.CANCELLED
+                || !execution.isIteration() && (execution.isContainer() || processStatus == null)) {
             return false;
         }
         try {

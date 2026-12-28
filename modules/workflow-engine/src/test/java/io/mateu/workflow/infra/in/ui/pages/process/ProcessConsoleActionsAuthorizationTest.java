@@ -61,6 +61,30 @@ class ProcessConsoleActionsAuthorizationTest {
         verifyNoInteractions(dispatcher);
     }
 
+    private static ProcessOperationsService refusingToPickUp(String processId) {
+        var gate = mock(ProcessOperationsService.class);
+        doThrow(new ProcessOperationsService.ProcessStateConflictException(processId, "retry",
+                io.mateu.workflow.domain.aggregates.ProcessStatus.ERROR, "its parent gave up its lock: retry the parent"))
+                .when(gate).refusePickUpNotApplied(org.mockito.ArgumentMatchers.eq(processId), any(), any(), any());
+        return gate;
+    }
+
+    /** The engine would leave the child as it is, and only its server's log would say so: the page says it. */
+    @Test
+    void theProcessPageSaysWhyAChildIsNotPickedUp() {
+        var dispatcher = mock(CommandDispatcher.class);
+        var view = new SimpleProcessViewModel(dispatcher, null, null, null, null, null, null, null, null, null);
+        view.processOperations = providing(refusingToPickUp("p-1"));
+        view.id = "p-1";
+
+        List<Consumer<SimpleProcessViewModel>> actions = List.of(v -> v.retryProcess(null), v -> v.restartProcess(null));
+        for (var action : actions) {
+            assertThatThrownBy(() -> action.accept(view))
+                    .isInstanceOf(UserFacingException.class).hasMessageContaining("retry the parent");
+        }
+        verifyNoInteractions(dispatcher);
+    }
+
     /** A child run may be of a workflow the reader of the parent may not read: its log is not listed. */
     @Test
     void theErrorsTabLeavesOutAChildRunTheCallerMayNotRead() {

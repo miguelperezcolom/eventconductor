@@ -59,6 +59,8 @@ class ConnectorE2eTest extends AbstractE2eTest {
     @Autowired ConnectorRegistry connectors;
 
     HttpServer server;
+    /** What the first post is answered with. */
+    volatile int firstStatus;
     final List<String> authorizations = new CopyOnWriteArrayList<>();
     final List<Map<?, ?>> bodies = new CopyOnWriteArrayList<>();
     final List<String> idempotencyKeys = new CopyOnWriteArrayList<>();
@@ -66,6 +68,7 @@ class ConnectorE2eTest extends AbstractE2eTest {
 
     @BeforeEach
     void setUp() throws IOException {
+        firstStatus = 200;
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/api/chat.postMessage", exchange -> {
             authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
@@ -77,7 +80,7 @@ class ConnectorE2eTest extends AbstractE2eTest {
                     : "{\"ok\":true,\"channel\":\"C0FRONT\",\"ts\":\"1712345678.000100\"}";
             var bytes = answer.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.sendResponseHeaders(bodies.size() == 1 ? firstStatus : 200, bytes.length);
             exchange.getResponseBody().write(bytes);
             exchange.close();
         });
@@ -167,6 +170,55 @@ class ConnectorE2eTest extends AbstractE2eTest {
                 .contains(org.assertj.core.groups.Tuple.tuple("messageTs", "1712345678.000100"));
         assertThat(process.getVariables().toString()).doesNotContain(TOKEN);
         assertThat(logsOf("cn-1")).noneMatch(line -> line.contains(TOKEN));
+    }
+
+    /** The step has retries, but the message may be in the channel: posting it again is the author's decision. */
+    @Test
+    void aMessageThatMayHaveBeenPostedIsNotPostedAgain() {
+        firstStatus = 503;
+        createProcess("http-connector-slack", "cn-503", new Variable("bookingId", "B-3"),
+                new Variable("guestName", "Eva Sanz"), new Variable("channel", "#front-desk"));
+
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(30))
+                .until(() -> step("cn-503", "notify").getStatus() == StepExecutionStatus.ERROR);
+        assertThat(bodies).hasSize(1);
+    }
+
+    /** Nothing listens (the way out is down for a moment): no message can be there, so it is posted when it is back. */
+    @Test
+    void aMessageThatWasNotSentIsPostedOnTheRetry() throws IOException {
+        var address = server.getAddress();
+        server.stop(0);
+        createProcess("http-connector-slack", "cn-refused", new Variable("bookingId", "B-5"),
+                new Variable("guestName", "Eva Sanz"), new Variable("channel", "#front-desk"));
+        assertThat(errorsOf("cn-refused")).isNotEmpty();
+        assertThat(step("cn-refused", "notify").getStatus()).isNotEqualTo(StepExecutionStatus.ERROR);
+
+        server = HttpServer.create(address, 0);
+        server.createContext("/api/chat.postMessage", exchange -> {
+            bodies.add(JSON.readValue(exchange.getRequestBody(), Map.class));
+            var bytes = "{\"ok\":true,\"channel\":\"C0FRONT\",\"ts\":\"1\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(60))
+                .until(() -> process("cn-refused").getStatus() == ProcessStatus.COMPLETED);
+        assertThat(bodies).hasSize(1);
+    }
+
+    @Test
+    void aMessageRefusedByTheRateLimitIsPostedOnTheRetry() {
+        firstStatus = 429;
+        createProcess("http-connector-slack", "cn-429", new Variable("bookingId", "B-4"),
+                new Variable("guestName", "Eva Sanz"), new Variable("channel", "#front-desk"));
+
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(60))
+                .until(() -> process("cn-429").getStatus() == ProcessStatus.COMPLETED);
+        assertThat(bodies).hasSize(2);
     }
 
     @Test

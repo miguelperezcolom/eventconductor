@@ -114,7 +114,7 @@ Keeping the two apart is the point: the definition can say `REFUND` to the engin
 reservation" to the person filling the form, so the workflow's guards
 (`preconditions[].expression`) stay written against stable codes while the wording changes freely.
 
-The list is enforced **on the server**, not only by the widget: an answer that is not one of the field's option values is refused, in the console and over REST (400) alike. (A `multiSelect`, or a field of `dataType: array`, carries several values in one answer and is not checked against the list.)
+The list is enforced **on the server**, not only by the widget: an answer that is not one of the field's option values is refused, in the console and over REST (400) alike. (A field of `dataType: array`, with `stereotype: listBox` say, carries several values in one answer and is not checked against the list.)
 
 A field that declares no options takes free input; declaring them on a stereotype that does not
 pick from a list is accepted and ignored.

@@ -144,6 +144,12 @@ public class ProcessOperationRules {
         return null;
     }
 
+    /** Whether completing {@code target} by hand gets a failed process going again: no other failure holds it. */
+    public static boolean reopensTheProcess(Process process, StepExecution target, List<StepExecution> steps) {
+        return ProcessStatus.ERROR.equals(process.getStatus()) && !target.isIteration() && StepExecutions.current(steps).stream()
+                .noneMatch(se -> !se.getId().equals(target.getId()) && holdsTheFlow(se));
+    }
+
     // ── Retry from a step ────────────────────────────────────────────────────────────────────────
 
     /** What a retry from a step resets: the step ids, and their executions. */
@@ -365,9 +371,13 @@ public class ProcessOperationRules {
         if (held != null) {
             return held;
         }
-        return alreadyHandled(target) ? "the flow already went on from this failure, down the route that handles it"
-                + " (the step's onTimeout, or its group's onError/onTimeout)"
-                : null;
+        if (alreadyHandled(target)) {
+            return "the flow already went on from this failure, down the route that handles it"
+                    + " (the step's onTimeout, or its group's onError/onTimeout)";
+        }
+        return io.mateu.workflow.domain.services.StepGroups.fallbackCompleted(target,
+                io.mateu.workflow.domain.services.StepGroups.byStepId(StepExecutions.current(steps)))
+                ? "the step is a compensation, and its fallback has undone what it could not" : null;
     }
 
     /** Whether the flow has a route for this failure, and took it: the failure does not hold the process. */
@@ -404,7 +414,7 @@ public class ProcessOperationRules {
      * Whether a process that runs again fails at once for this failure, as the orchestrator decides it: final, and
      * with no route — of its own or its group's — the flow went on by.
      */
-    static boolean holdsTheFlow(StepExecution se) {
+    public static boolean holdsTheFlow(StepExecution se) {
         return !se.isCleanupCompensation()
                 && (StepExecutionStatus.ERROR.equals(se.getStatus()) || StepExecutionStatus.TIMEOUT.equals(se.getStatus()))
                 && !alreadyHandled(se);

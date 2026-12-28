@@ -197,8 +197,8 @@ What it maps:
 | OpenAPI | Connector |
 |---|---|
 | `operationId` (without one: method and path, `GET /pets/{id}` → `getPetsById`); `summary` | operation name; `title` |
-| path, query and header parameters | inputs, and the `path` / `query` / `headers` templates over them (path parameters are `required`) |
-| a JSON request body that is an object | one input per top-level property and a `body` template; any other JSON body is one input, `body` |
+| path, query and header parameters | inputs, and the `path` / `query` / `headers` templates over them (path parameters are `required`). One named as a word of the expression language — `size`, `empty`, `new`… — is the input `sizeValue`, and is still sent as `size` |
+| a JSON request body that is an object | one input per top-level property and a `body` template; any other JSON body is one input, `body`. A JSON type other than `application/json` (`application/merge-patch+json`, `application/vnd.api+json`) is its `Content-Type` |
 | a form (`application/x-www-form-urlencoded`) body that is an object | one input per field and a `bodyTemplate` of `${formEncode({...})}` with its `Content-Type`: values are percent-encoded, fields not given are left out |
 | a text/XML body (or a form that is not an object) | one input, `body`, sent as given, and its `Content-Type` |
 | the first `servers` entry (variables at their defaults; relative to the document's URL) | `baseUrl` |
@@ -251,7 +251,7 @@ operations:
       validation_failed: { when: "status == 422" }
 ```
 
-The header says how to create the credential (an API key's header name, an OAuth2 token URL) and lists what was left out and why: operations whose body `HTTP_CALL` does not send (multipart, binary), cookie parameters, `OPTIONS`/`TRACE`, deprecated operations (`includeDeprecated` keeps them), response properties past `maxOutputs`, other servers. The generated connector passes the same rules as a hand-written one before it is written.
+The header says how to create the credential (an API key's header name, an OAuth2 token URL) and lists what was left out and why: operations whose body `HTTP_CALL` does not send (multipart, binary), cookie parameters, `OPTIONS`/`TRACE`, deprecated operations (`includeDeprecated` keeps them), response properties past `maxOutputs`, other servers, a response that is not JSON (no outputs). The generated connector passes the same rules as a hand-written one before it is written.
 
 **Fetching a document by URL** treats the URL as untrusted input, as `HTTP_CALL` does: `https` only (`allowHttp` for plain http), the host must resolve to public addresses only — loopback, private, link-local (cloud metadata) and similar are refused unless `allowInternalHosts` (for your own internal API: or download its document and pass the file) — redirects are followed by hand and each target checked again, no credentials or cookies are sent (a URL with user info is refused; the query is never written into the file), and the size and time are capped. Only the one document is read: its `$ref`s to other files or URLs are not followed (what they describe is left untyped, with a note). Swagger 2.0 documents are refused — convert them to OpenAPI 3 first.
 

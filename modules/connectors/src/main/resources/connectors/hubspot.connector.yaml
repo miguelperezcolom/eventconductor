@@ -125,7 +125,7 @@ operations:
       dealId: { type: string, from: "body.id" }
     # Not idempotent: a 5xx or a lost answer may have created the deal, so it is not retried blindly. A 429 was
     # refused before anything was created: retried.
-    retryOn: []
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       validation_error: { when: "status == 400" }
@@ -153,7 +153,7 @@ operations:
     output:
       noteId: { type: string, from: "body.id" }
     # Not idempotent: a retry after a 5xx or a lost answer could log the note twice.
-    retryOn: []
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       validation_error: { when: "status == 400" }

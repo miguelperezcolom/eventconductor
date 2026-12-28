@@ -86,7 +86,7 @@ operations:
     output:
       status: { type: string, from: "body.ticket.status" }
     # A comment is not idempotent: a 5xx or a lost answer may have added it, so it is not retried blindly.
-    retryOn: []
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       update_conflict: { when: "status == 409", retryable: true }

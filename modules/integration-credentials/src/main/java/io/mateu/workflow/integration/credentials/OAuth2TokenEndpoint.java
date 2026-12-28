@@ -127,9 +127,7 @@ final class OAuth2TokenEndpoint {
         if (status / 100 != 2) {
             var error = json == null ? null : json.path("error").asText(null);
             var description = json == null ? null : json.path("error_description").asText(null);
-            // 400/401 are how RFC 6749 §5.2 answers a dead grant or client; anything else (429, 5xx) may pass.
-            var permanent = (status == 400 || status == 401) && !TRANSIENT_ERRORS.contains(error);
-            throw new Refused(permanent, error != null ? error : "http_" + status, "the token endpoint of OAuth2 app '"
+            throw new Refused(permanent(status, error), error != null ? error : "http_" + status, "the token endpoint of OAuth2 app '"
                     + app.name() + "' answered " + status + (error == null ? "" : " " + error)
                     + (description == null ? "" : ": " + shorten(description)), null);
         }
@@ -151,6 +149,14 @@ final class OAuth2TokenEndpoint {
         var refreshToken = json.path("refresh_token").asText(null);
         return new Tokens(accessToken, refreshToken == null || refreshToken.isBlank() ? null : refreshToken, expiresIn,
                 json.path("scope").asText(null));
+    }
+
+    /**
+     * Whether a refusal needs a person. 400/401 are how RFC 6749 §5.2 answers a dead grant or client; anything else
+     * (408, 429, 5xx, a proxy's 403) may pass.
+     */
+    static boolean permanent(int status, String error) {
+        return (status == 400 || status == 401) && (error == null || !TRANSIENT_ERRORS.contains(error));
     }
 
     private static String encode(String value) {
