@@ -67,6 +67,27 @@ class RuleEvaluatorTest {
         assertThatThrownBy(() -> evaluator.evaluate("r", Map.of())).isInstanceOf(IllegalStateException.class);
     }
 
+    /** The envelope of a value nobody here can open is not the value: only a rule that reads it fails. */
+    @Test
+    void aSealedFactFailsTheRulesThatReadItAndNoOther() {
+        var sealed = "ec:enc:v1:k7:AAAA";
+        var facts = new FactCoercer().toFacts(java.util.List.of(
+                new io.mateu.workflow.dtos.Variable("income", sealed),
+                new io.mateu.workflow.dtos.Variable("order.card", sealed),
+                new io.mateu.workflow.dtos.Variable("order.total", "10"),
+                new io.mateu.workflow.dtos.Variable("name", "Ana")));
+        var expressions = new RuleExpressionEvaluator();
+
+        for (var reads : java.util.List.of("income > 1000", "income", "income.length() > 3", "name == 'Ana' && income != null",
+                "order.card == '4111'", "order")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> expressions.eval(reads, facts)).as(reads)
+                    .isInstanceOf(SealedFactException.class).hasMessageContaining("workflow.encryption.keys.k7")
+                    .hasMessageNotContaining("AAAA");
+        }
+        org.assertj.core.api.Assertions.assertThat(expressions.eval("order.total + 1", facts)).hasToString("11");
+        org.assertj.core.api.Assertions.assertThat(expressions.eval("name + ' income'", facts)).isEqualTo("Ana income");
+    }
+
     /** What the guide says of amounts: whole numbers divide whole, and how to write it so that they do not. */
     @Test
     void aDivisionOfWholeNumbersIsWholeUnlessTheExpressionSaysOtherwise() {

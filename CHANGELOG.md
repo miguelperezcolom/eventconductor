@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Kafka mode: give the rules worker the engine's `workflow.encryption.*`** if any of its rules reads a sensitive variable. Without the key, that rule fails its step and says which key is missing. A rule that reads none works as before.
 - **Kafka mode, node by node, with signed messages (`workflow.security.inbound: enforce`) and namespaces or flow authorization on: retry child processes once every node is upgraded.** A node of 2.60.0 does not know the `caller` that a retry, a restart, a step retried or completed by hand and a retry from a step bring for a child process. It takes the signature for a wrong one, and the command goes to `dead-letter` although the request was answered `202`. With sharding, the same goes for any process of another shard. If it happens, ask again after the upgrade. No other command changes.
 
+### Security
+
+- **Kafka mode: a rule read the encrypted text of a sensitive variable, not its value.** `income > 1000` was decided on `ec:enc:v1:…`, so it could approve what it should refuse. **Review the decisions of rules that read sensitive variables in Kafka mode.** The rules worker now opens them with the engine's keys: give it the same `workflow.encryption.*`. What a rule returns under the name of a variable that came encrypted, or that is listed in `eventconductor.worker.encryption.sensitive-variables`, goes back encrypted. Embedded mode was not affected.
+- **What people answer in a form was stored in clear** in `form_execution_entity.values`, with an encryption key configured, and on MongoDB the variables of the task too (`ec_form_execution`). Both are now encrypted when the forms engine has a key. **What is already stored is not rewritten**: it stays in clear until its task changes. Forms engines of 2.60.0 show the encrypted text of what the new version stores, while both run or if you go back.
+- **Before you remove an old encryption key, look for it in the answers too**: `form_execution_entity.variables` and `values`, or `ec_form_execution` on MongoDB. Tasks are not purged, so keep the key for as long as you keep them.
+- **The process log showed the results of a rule**, also the ones the definition declares sensitive. The line now names the outputs without their values. Lines already written keep them.
+- **The MCP tool `evaluateRule` wrote the facts it was given in the application's log.** It writes the rule only. A rule that fails is logged with the place and the type of the failure, without values.
+- **A password written in `rules.catalog.url` was shown in the errors of the rule source**, which reach the process log. It is taken out of the address before anything uses it, and a warning says to use `rules.catalog.username` and `rules.catalog.password`.
+- **Webhook gateway over Kafka: the `502` told the sender the name of the topic and the text of the Kafka error.** Only a sender whose signature had been accepted could see it. The detail is now in the gateway's log only.
+
 ### Added
 
 - **Metrics `eventconductor.outbox.waiting.for.key` and `eventconductor.outbox.waiting.for.key.age`**: how many events wait for an encryption key in Kafka mode, and for how many seconds the oldest has.

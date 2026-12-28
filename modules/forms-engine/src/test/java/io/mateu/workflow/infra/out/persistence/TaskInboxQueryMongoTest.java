@@ -71,6 +71,36 @@ class TaskInboxQueryMongoTest extends TaskInboxQueryContract {
         work.run();
     }
 
+    /** With a key, neither the variables nor the answers are in the document; without it, the inbox still lists. */
+    @org.junit.jupiter.api.Test
+    void whatATaskCarriesIsStoredSealedAndReadInClear() {
+        var keys = new io.mateu.workflow.crypto.VariableEncryption(new io.mateu.workflow.crypto.AesGcmVariableCodec(
+                "k1", java.util.Map.of("k1", new byte[32])));
+        var store = new MongoFormExecutionRepository(mongo);
+        store.save(task("t-before"));
+        keys(store, keys);
+        store.save(task("t-sealed").withVariables(List.of(new io.mateu.workflow.domain.Variable("card", keys.seal("4111111111111111")))));
+
+        var raw = mongo.findById("t-sealed", Document.class, "ec_form_execution").toJson();
+        org.assertj.core.api.Assertions.assertThat(raw).doesNotContain("4111111111111111", "my own words").contains("ec:enc:v1:k1:");
+        for (var id : List.of("t-sealed", "t-before")) {
+            var read = store.findById(id).orElseThrow();
+            org.assertj.core.api.Assertions.assertThat(read.variables().getFirst().value()).isEqualTo("4111111111111111");
+            org.assertj.core.api.Assertions.assertThat(read.values().getFirst().value()).isEqualTo("my own words");
+        }
+        // Changed, it is sealed again and still whole.
+        store.update("t-sealed", task -> task.withPriority(9));
+        org.assertj.core.api.Assertions.assertThat(store.findById("t-sealed").orElseThrow().values().getFirst().value()).isEqualTo("my own words");
+
+        keys(store, io.mateu.workflow.crypto.VariableEncryption.DISABLED);
+        org.assertj.core.api.Assertions.assertThat(store.findAll()).extracting(io.mateu.workflow.domain.FormExecution::id)
+                .contains("t-sealed", "t-before", "t-open");
+        // A node without the key hands on what it cannot read, and does not spoil it.
+        store.update("t-sealed", task -> task.withPriority(10));
+        keys(store, keys);
+        org.assertj.core.api.Assertions.assertThat(store.findById("t-sealed").orElseThrow().values().getFirst().value()).isEqualTo("my own words");
+    }
+
     private static void keys(MongoFormExecutionRepository store, io.mateu.workflow.crypto.VariableEncryption keys) {
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(store, "encryption", new Object[] {keys});
     }
