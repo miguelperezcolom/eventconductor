@@ -120,7 +120,7 @@ requerida 'name'`); set `MAVEN_OPTS=-Duser.language=en` to get English. The engi
 | `Process step 'X' must define a childWorkflowDefinitionId.` | add it (≠ own id) |
 | `Step 'X' declares a deadline, but a <TYPE> step does not wait for anything that could miss it.` | remove `deadline` |
 | `HTTP_CALL step 'X' must define exactly one of connection and url.` / `path is only for a connection; put it in the url.` | pick one |
-| `retryOn value 'v' is not 4xx, 5xx, io or a status code.` | fix `retryOn` |
+| `retryOn value 'v' is not 4xx, 5xx, io, connect or a status code.` | fix `retryOn` |
 | `Step 'X' awaitReply: only an HTTP_CALL or a PUBLISH_EVENT awaits a reply.` | move to a WAIT_FOR_MESSAGE |
 | `Step 'X' declares forEach together with awaitReply…` | run a PROCESS per item |
 | `Step 'X' loopBack must define maxIterations…` / `goes back to 'Y', which is not upstream of it` | add the cap / point upstream |
@@ -147,7 +147,7 @@ requerida 'name'`); set `MAVEN_OPTS=-Duser.language=en` to get English. The engi
 | event triggers consumed from Kafka | — (REST/embedded/loopback) | — | needs `inbound-events-kafka` | yes |
 | sync invocation across nodes | — | PostgreSQL NOTIFY | PostgreSQL NOTIFY (else polling) | `ON_ANOTHER_SHARD` refusal |
 
-Flyway migrations exist for PostgreSQL/H2 and (since 2.53) MariaDB — add `flyway-mysql`, the driver and `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`; Oracle too (`flyway-database-oracle`, `ojdbc11` — not in the standalone images: mount it and set `LOADER_PATH` —, grant `EXECUTE ON SYS.DBMS_LOCK`, `ddl-auto: none`); MySQL is refused.
+Flyway migrations exist for PostgreSQL/H2 and (since 2.53) MariaDB — add `flyway-mysql`, the driver and `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`; Oracle too (`flyway-database-oracle`, `ojdbc11` — not in the standalone images: mount it and set `LOADER_PATH` —, grant `EXECUTE ON SYS.DBMS_LOCK`, `ddl-auto: none`); MySQL is refused. Every database needs `READ COMMITTED` transactions; the engine warns at startup when it gets another isolation.
 
 `workflow.persistence=mongo` (since 2.53, embedded mode only) needs `spring-boot-starter-data-mongodb` and `spring.mongodb.uri` (a standalone server is enough). It behaves like memory mode, durably: API-deployed definitions, the HTTP task queue, polling state and credentials are kept too (latest definition version only, no version history); no kafka mode (by design: it needs one relational transaction per command), no analytics rollups. Forms and rules have their own switch: `forms.persistence=mongo`, `rules.persistence=mongo`.
 

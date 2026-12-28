@@ -16,6 +16,8 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -30,6 +32,10 @@ import java.util.stream.Collectors;
 public class RuleValidator {
 
     private static final String SCHEMA_RESOURCE = "rule-schema.json";
+    private static final Pattern COMPARISON = Pattern.compile("(>=|<=|!=|==|>|<)\\s*(.*)");
+    private static final Pattern VARIABLE = Pattern.compile("[\\p{L}_$][\\p{L}\\p{N}_$]*(\\.[\\p{L}_$][\\p{L}\\p{N}_$]*)*");
+    private static final Pattern UNQUOTED_DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}\\S*");
+    private static final Set<String> WORDS_OF_THE_LANGUAGE = Set.of("true", "false", "null");
 
     private final ObjectMapper objectMapper = new ObjectMapper()
             .setSerializationInclusion(JsonInclude.Include.NON_NULL);
@@ -107,6 +113,45 @@ public class RuleValidator {
             throw new RuleValidationException(
                     "Could not validate rule: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * What is valid and probably not what its author meant: a cell that compares with a word outside quotes
+     * ({@code != GOLD}), which is the name of a variable — here one that is not an input of the table — and a date
+     * outside quotes, which is a subtraction. Nothing is refused for it: a cell may well compare with a process
+     * variable the table does not declare ({@code <= creditLimit}), and only its author knows.
+     */
+    public List<String> warnings(Rule rule) {
+        var warnings = new ArrayList<String>();
+        if (!RuleType.DECISION_TABLE.equals(rule.type()) || rule.inputs() == null || rule.rows() == null) {
+            return warnings;
+        }
+        var known = rule.inputs().stream().filter(java.util.Objects::nonNull).map(RuleValidator::root).collect(Collectors.toSet());
+        for (int i = 0; i < rule.rows().size(); i++) {
+            var cells = rule.rows().get(i).when();
+            for (int c = 0; cells != null && c < cells.size(); c++) {
+                var comparison = COMPARISON.matcher(cells.get(c) == null ? "" : cells.get(c).trim());
+                if (!comparison.matches()) {
+                    continue;
+                }
+                var operator = comparison.group(1);
+                var operand = comparison.group(2);
+                var where = "row " + i + " when[" + c + "]: '" + operator + " " + operand + "' ";
+                if (UNQUOTED_DATE.matcher(operand).matches()) {
+                    warnings.add(where + "is a subtraction, not a date: write " + operator + " '" + operand + "'");
+                } else if (VARIABLE.matcher(operand).matches() && !WORDS_OF_THE_LANGUAGE.contains(operand)
+                        && !known.contains(root(operand))) {
+                    warnings.add(where + "compares with the variable " + operand + ", which is not an input of the table."
+                            + " To compare with the text, write " + operator + " '" + operand + "'");
+                }
+            }
+        }
+        return warnings;
+    }
+
+    /** {@code order} of {@code order.total}: with one of its fields an input, another is a fact too. */
+    private static String root(String variable) {
+        return variable.trim().split("\\.")[0];
     }
 
     private List<String> semanticViolations(Rule rule) {

@@ -88,6 +88,7 @@ The forms engine decides, the same way in the UI, the REST API and the MCP tools
 - **The form still decides too.** A form's `requiredRoles`/`requiredScopes` (with `workflow.security.flow-authorization.enabled`) apply on top — both must allow it, an admin included.
 - A task that named somebody stays restricted to the people it names now: one assigned to a single person who releases it is visible to task admins only.
 - **Every door applies the same rules**: the inbox pages, the task's own page (what it shows *and* the values it sends the browser), **Form Executions**, the REST API and the MCP tools `searchTasks`, `listFormExecutions` and `getFormExecution`.
+- **A closed task is not opened again.** Its step is over, so an answer given later would reach nobody. In *Form executions* a task admin can correct the record of a closed task, but saving it as *Pending* or *Assigned* is refused. To have the work done again its step has to run again: each run opens a task of its own.
 - **A task changes one step at a time.** Claim, release, reassign, complete, cancel and an escalation each apply to the task as it is stored at that moment: an escalation that arrives while the task is being completed does not reopen it, and a release or a reassignment that loses to a completion is refused.
 - A task somebody else holds is not listed for anybody else (admins excepted), and a link to it says the task is not offered to you — as the REST API answers 404, like a task that does not exist.
 

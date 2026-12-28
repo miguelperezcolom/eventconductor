@@ -7,6 +7,7 @@ steps:
     name: Start
   - id: notify
     type: HTTP_CALL
+    retries: 2
     name: Tell the front desk
     preconditionStepId: start
     http:

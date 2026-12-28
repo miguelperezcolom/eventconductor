@@ -1,0 +1,15 @@
+id: first-start-drop
+name: A file that was waiting when the application started (drop)
+triggers:
+  - id: waiting-file
+    destination: first-start-drop
+    type: eventconductor.file.arrived
+    businessKey: "${data.originalName}"
+steps:
+  - id: start
+    type: START
+    name: Arrived
+  - id: end
+    type: END
+    name: Done
+    preconditionStepId: start

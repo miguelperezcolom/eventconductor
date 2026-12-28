@@ -1,0 +1,8 @@
+id: dist-sales-hotel
+name: books a hotel
+version: 1
+namespace: sales
+steps:
+  - {id: start, type: START, name: s}
+  - {id: book, type: ACTION, name: b, topic: work, retries: 0, preconditionStepId: start}
+  - {id: end, type: END, name: e, preconditionStepId: book}

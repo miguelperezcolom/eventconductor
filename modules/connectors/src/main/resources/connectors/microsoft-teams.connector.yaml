@@ -36,7 +36,9 @@ operations:
     output:
       messageId: { type: string, from: "body.id" }
       webUrl: { type: string, from: "body.webUrl" }
-    retryOn: [5xx, io]
+    # Not idempotent (Graph has no idempotency key): after a 5xx or a lost answer the message may be there, so it is
+    # not posted again blindly. A 429 was refused: retried.
+    retryOn: [connect]
     errors:
       throttled: { when: "status == 429", retryable: true }
       forbidden: { when: "status == 403" }
@@ -59,7 +61,9 @@ operations:
     output:
       messageId: { type: string, from: "body.id" }
       webUrl: { type: string, from: "body.webUrl" }
-    retryOn: [5xx, io]
+    # Not idempotent (Graph has no idempotency key): after a 5xx or a lost answer the message may be there, so it is
+    # not posted again blindly. A 429 was refused: retried.
+    retryOn: [connect]
     errors:
       throttled: { when: "status == 429", retryable: true }
       forbidden: { when: "status == 403" }
@@ -82,7 +86,9 @@ operations:
     successStatus: [201]
     output:
       messageId: { type: string, from: "body.id" }
-    retryOn: [5xx, io]
+    # Not idempotent (Graph has no idempotency key): after a 5xx or a lost answer the message may be there, so it is
+    # not posted again blindly. A 429 was refused: retried.
+    retryOn: [connect]
     errors:
       throttled: { when: "status == 429", retryable: true }
       forbidden: { when: "status == 403" }

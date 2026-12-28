@@ -49,7 +49,7 @@ operations:
       htmlLink: { type: string, from: "body.htmlLink" }
     # Creating is not idempotent without eventId: after a 5xx or a lost answer the event may exist already — not
     # retried blindly. With an eventId a retry is safe (the second answer is 409 duplicate): set the step's retryOn.
-    retryOn: []
+    retryOn: [connect]
     errors:
       # Google says "rate limit" as a 429, or as a 403 whose reason is (user)RateLimitExceeded.
       rate_limited:

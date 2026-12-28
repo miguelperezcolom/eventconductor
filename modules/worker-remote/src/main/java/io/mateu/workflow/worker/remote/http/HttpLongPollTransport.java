@@ -77,6 +77,9 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
         }
     }
 
+    /** An engine that does not answer must not hold up a worker that is stopping: its tasks have their leases. */
+    private static final Duration STOP_WITHIN = Duration.ofSeconds(5);
+
     private final Config config;
     private final String base;
     private final HttpClient client;
@@ -118,16 +121,29 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
 
     @Override
     public void deactivate() throws RemoteTransportException {
+        deactivate(stopWithin());
+    }
+
+    /** What stopping may wait for the engine: {@link #STOP_WITHIN}, or a request's timeout when that is shorter. */
+    Duration stopWithin() {
+        return config.requestTimeout().compareTo(STOP_WITHIN) < 0 ? config.requestTimeout() : STOP_WITHIN;
+    }
+
+    void deactivate(Duration within) throws RemoteTransportException {
         var body = JSON.createObjectNode();
         body.put("workerId", config.workerId());
-        expectOk("deactivate", post("/deactivate", body, config.requestTimeout()));
+        expectOk("deactivate", post("/deactivate", body, within));
     }
 
     @Override
     public void release(RemoteTask task) throws RemoteTransportException {
+        release(task, stopWithin());
+    }
+
+    void release(RemoteTask task, Duration within) throws RemoteTransportException {
         var body = JSON.createObjectNode();
         body.put("leaseToken", task.leaseToken());
-        expectOk("release", post("/tasks/" + encode(task.id()) + "/release", body, config.requestTimeout()));
+        expectOk("release", post("/tasks/" + encode(task.id()) + "/release", body, within));
     }
 
     private void expectOk(String what, HttpResponse<String> response) throws RemoteTransportException {

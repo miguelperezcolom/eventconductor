@@ -35,7 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *       it is JSON).</li>
  *   <li>Anything else fails it with code {@code HTTP_<status>} and the start of the body as the reason;
  *       an I/O error or timeout fails it with {@code HTTP_IO}. Whether the step's {@code retries} apply
- *       is {@code retryOn} (default {@code [5xx, io]}): a failure outside it is final.</li>
+ *       is {@code retryOn} (default {@code [5xx, io]}): a failure outside it is final. {@code connect} is the part
+ *       of {@code io} where the request was not sent ({@link Sending}).</li>
  *   <li>Named {@code errors} are checked first, on any status, in order: the first whose {@code when} holds
  *       fails the step with its name as the code (retried only with {@code retryable: true}). Then
  *       {@code errorWhen}, on a response the status accepted, fails it with {@code HTTP_ERROR}, final.</li>
@@ -142,7 +143,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             var refusal = hostGuard.check(uri);
             if (refusal != null && refusal.unresolved()) {
                 // Not a policy decision: DNS may answer next time, so this is an I/O failure.
-                throw failure("HTTP_IO", refusal.reason(), retryOn.contains("io"));
+                throw failure("HTTP_IO", refusal.reason(), retryOn.contains("io") || retryOn.contains("connect"));
             }
             if (refusal != null) {
                 throw new TaskFailure("HTTP_FORBIDDEN_HOST", refusal.reason(), false);
@@ -164,13 +165,15 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         var started = System.nanoTime();
         HttpResponse<String> response;
         var sent = new LinkedHashMap<String, Object>();
+        var sending = new Sending();
         try {
             try {
-                response = send(client, build(request, connection, uri, method, auth, timeout, sent), timeout);
+                response = send(client, build(request, connection, uri, method, auth, timeout, sent), timeout, sending);
                 if (response.statusCode() == 401 && auth != null && "oauth2-client-credentials".equals(auth.profile().getType())) {
                     // The cached token may have been revoked or rotated: fetch a fresh one, once.
                     tokens.invalidate(auth.name());
-                    response = send(client, build(request, connection, uri, method, auth, timeout, sent), timeout);
+                    sending = new Sending();
+                    response = send(client, build(request, connection, uri, method, auth, timeout, sent), timeout, sending);
                 }
             } finally {
                 if (context != null && !sent.isEmpty()) {
@@ -179,10 +182,10 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             }
         } catch (HttpTimeoutException e) {
             metrics.call(label, "timeout", System.nanoTime() - started);
-            throw failure("HTTP_IO", method + " " + redacted(uri) + " timed out", retryOn.contains("io"));
+            throw failure("HTTP_IO", method + " " + redacted(uri) + " timed out", retryable(e, sending, retryOn));
         } catch (IOException e) {
             metrics.call(label, "io", System.nanoTime() - started);
-            throw failure("HTTP_IO", method + " " + redacted(uri) + " failed: " + e, retryOn.contains("io"));
+            throw failure("HTTP_IO", method + " " + redacted(uri) + " failed: " + e, retryable(e, sending, retryOn));
         }
         var status = response.statusCode();
         var body = response.body();
@@ -233,9 +236,10 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
     }
 
     /** Sends the request and reads its (capped) body within {@code timeout} — headers and body. */
-    private HttpResponse<String> send(HttpClient client, HttpRequest request, Duration timeout) throws IOException {
+    private HttpResponse<String> send(HttpClient client, HttpRequest request, Duration timeout, Sending sending)
+            throws IOException {
         var max = properties.getMaxResponseBytes();
-        return BoundedExchange.send(client, request, timeout, max,
+        return BoundedExchange.send(client, sending.of(request), timeout, max,
                 "the response is larger than " + max + " bytes (workflow.http.max-response-bytes)");
     }
 
@@ -670,6 +674,11 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             return false;
         }
         return status / 100 == 2;
+    }
+
+    /** {@code io}: any failure without an answer. {@code connect}: only one that left the request unsent. */
+    private static boolean retryable(IOException failure, Sending sending, List<String> retryOn) {
+        return retryOn.contains("io") || (retryOn.contains("connect") && sending.unsent(failure));
     }
 
     static boolean retryable(int status, List<String> retryOn) {

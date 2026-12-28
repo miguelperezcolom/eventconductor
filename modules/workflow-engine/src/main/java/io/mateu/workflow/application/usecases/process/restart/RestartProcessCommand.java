@@ -1,4 +1,11 @@
 package io.mateu.workflow.application.usecases.process.restart;
 
-public record RestartProcessCommand(String processId) {
+import io.mateu.workflow.security.AuthorizationContext;
+
+public record RestartProcessCommand(String processId, AuthorizationContext caller) {
+
+    /** Asked by nobody in particular. */
+    public RestartProcessCommand(String processId) {
+        this(processId, null);
+    }
 }

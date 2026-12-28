@@ -144,6 +144,26 @@ class PublishEventHandlerTest {
                 });
     }
 
+    /** The payload may fit the engine's limit and not the topic's. */
+    @Test
+    void anEventLargerThanItsTopicTakesFailsForGoodSayingWhy() {
+        var properties = new EventsWorkerProperties();
+        var destination = new EventsWorkerProperties.Destination();
+        destination.setTopic("order-events");
+        properties.getDestinations().put("orders", destination);
+        var bridge = org.mockito.Mockito.mock(org.springframework.cloud.stream.function.StreamOperations.class);
+        org.mockito.Mockito.when(bridge.send(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new IllegalStateException("send", new org.apache.kafka.common.errors.RecordTooLargeException("300 kB")));
+        var event = new ExternalEventRequested("e-1", "orders", "t", "k", null, "{}", "p", "wf", "s", "bk", "2027-01-01T00:00:00Z");
+
+        assertThatThrownBy(() -> new KafkaEventSink(bridge, properties).send(event, null))
+                .isInstanceOfSatisfying(TaskFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo("EVENT_REFUSED");
+                    assertThat(failure.retryable()).isFalse();
+                    assertThat(failure).hasMessageContaining("order-events").hasMessageContaining("300 kB");
+                });
+    }
+
     @Test
     void registersThePublishEventTaskOnItsTopic() {
         var properties = new EventsWorkerProperties();

@@ -330,12 +330,12 @@ public final class OpenApiConnectorGenerator {
                 var schema = parameter.has("schema") ? parameter.path("schema") : firstContentSchema(parameter.path("content"));
                 switch (in) {
                     case "path" -> {
-                        var input = claim(name, "path", taken);
+                        var input = input(where, name, "path", taken);
                         inputs.put(input, inputSpec(schema, true, parameter.path("description").asText(null)));
                         pathInputs.put(name, input);
                     }
                     case "query" -> {
-                        var input = claim(name, "query", taken);
+                        var input = input(where, name, "query", taken);
                         inputs.put(input, inputSpec(schema, parameter.path("required").asBoolean(false),
                                 parameter.path("description").asText(null)));
                         query.put(name, "${" + input + "}");
@@ -351,7 +351,7 @@ public final class OpenApiConnectorGenerator {
                             }
                             continue;
                         }
-                        var input = claim(name, "header", taken);
+                        var input = input(where, name, "header", taken);
                         inputs.put(input, inputSpec(schema, parameter.path("required").asBoolean(false),
                                 parameter.path("description").asText(null)));
                         headers.put(name, "${" + input + "}");
@@ -368,7 +368,7 @@ public final class OpenApiConnectorGenerator {
                 var name = pathMatcher.group(1);
                 var input = pathInputs.get(name);
                 if (input == null) {
-                    input = claim(name, "path", taken);
+                    input = input(where, name, "path", taken);
                     inputs.put(input, inputSpec(null, true, null));
                     pathInputs.put(name, input);
                 }
@@ -405,6 +405,16 @@ public final class OpenApiConnectorGenerator {
                 result.put("errors", errors);
             }
             return result;
+        }
+
+        /** The input for {@code raw}; says so when it is named after a word expressions cannot use as a name. */
+        private String input(String where, String raw, String location, Set<String> taken) {
+            var input = claim(raw, location, taken);
+            if (!Names.identifier(raw).equals(Names.inputName(raw))) {
+                note(where + ": " + location + " '" + raw + "' is the input " + input + " — '" + raw
+                        + "' is a word of the expression language. It is sent as '" + raw + "'.");
+            }
+            return input;
         }
 
         /** The operation's parameters, its path item's included (the operation's win on the same name and place). */
@@ -447,6 +457,9 @@ public final class OpenApiConnectorGenerator {
             boolean structured = (isJson || isForm) && properties.isObject() && !properties.isEmpty()
                     && !schema.has("oneOf") && !schema.has("anyOf");
 
+            if (isJson && !mediaType.equalsIgnoreCase("application/json") && !mediaType.contains("*")) {
+                headers.put("Content-Type", mediaType); // merge-patch+json, vnd.api+json: another meaning, or a 415
+            }
             if (isJson && structured) {
                 var template = new LinkedHashMap<String, Object>();
                 properties.properties().forEach(property -> {
@@ -454,7 +467,7 @@ public final class OpenApiConnectorGenerator {
                     if (propertySchema.path("readOnly").asBoolean(false)) {
                         return;
                     }
-                    var input = claim(property.getKey(), "body", taken);
+                    var input = input(where, property.getKey(), "body", taken);
                     inputs.put(input, inputSpec(property.getValue(), required && requiredNames.contains(property.getKey()), null));
                     template.put(property.getKey(), "${" + input + "}");
                 });
@@ -469,7 +482,7 @@ public final class OpenApiConnectorGenerator {
                     if (document.schema(property.getValue()).path("readOnly").asBoolean(false)) {
                         return;
                     }
-                    var input = claim(property.getKey(), "body", taken);
+                    var input = input(where, property.getKey(), "body", taken);
                     inputs.put(input, inputSpec(property.getValue(), required && requiredNames.contains(property.getKey()), null));
                     members.add("'" + property.getKey().replace("\\", "\\\\").replace("'", "\\'") + "': " + input);
                 });
@@ -579,6 +592,12 @@ public final class OpenApiConnectorGenerator {
                 }
             }
             if (mediaType == null) {
+                var types = new ArrayList<String>();
+                success.path("content").fieldNames().forEachRemaining(types::add);
+                if (!types.isEmpty()) {
+                    note(where + ": its response (" + String.join(", ", types) + ") is not declared as JSON, so it has no"
+                            + " outputs. A step reads it as text with output: { variable: \"body\" }.");
+                }
                 return outputs;
             }
             var schemaNode = success.path("content").path(mediaType).path("schema");
@@ -839,7 +858,7 @@ public final class OpenApiConnectorGenerator {
 
     /** {@code raw} as an input name not yet taken; on a clash, prefixed by where it comes from ({@code bodyId}). */
     private static String claim(String raw, String location, Set<String> taken) {
-        var name = Names.identifier(raw);
+        var name = Names.inputName(raw);
         if (!taken.contains(name)) {
             taken.add(name);
             return name;

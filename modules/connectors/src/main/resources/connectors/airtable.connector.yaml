@@ -37,7 +37,7 @@ operations:
       recordId: { type: string, from: "body.records[0].id", description: "The first record's id (rec…)" }
     # Creating is not idempotent (Airtable takes no idempotency key): after a 5xx or a lost answer the records may
     # exist already — not retried blindly. A 429 was refused before anything was written: retried.
-    retryOn: []
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       invalid_request: { when: "status == 422 || status == 400" }

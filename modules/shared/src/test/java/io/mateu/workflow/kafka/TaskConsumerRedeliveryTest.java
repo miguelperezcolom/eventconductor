@@ -59,6 +59,27 @@ class TaskConsumerRedeliveryTest {
         }
     }
 
+    private static String ackMode(String consumer, java.util.Map<String, Object> application) {
+        var environment = new org.springframework.core.env.StandardEnvironment();
+        environment.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("app", application));
+        new TaskConsumerRedelivery.Defaults().postProcessEnvironment(environment, new org.springframework.boot.SpringApplication());
+        return environment.getProperty("spring.cloud.stream.kafka.bindings." + consumer + "-in-0.consumer.ack-mode");
+    }
+
+    @Test
+    void aWorkerCommitsEachTaskUnlessToldOtherwise() {
+        for (var worker : java.util.List.of("consumeWorkerEvent", "consumeWorkerEventForRuleRuntime")) {
+            assertThat(ackMode(worker, java.util.Map.of())).isEqualTo("RECORD");
+            assertThat(ackMode(worker, java.util.Map.of(TaskConsumerRedelivery.ACK_MODE, "BATCH"))).isEqualTo("BATCH");
+            assertThat(ackMode(worker, java.util.Map.of("spring.cloud.stream.kafka.bindings." + worker
+                    + "-in-0.consumer.ack-mode", "MANUAL"))).isEqualTo("MANUAL");
+            // Left to the binder: its own default for every binding, and a batch listener, which RECORD would stop.
+            assertThat(ackMode(worker, java.util.Map.of("spring.cloud.stream.kafka.default.consumer.ack-mode", "TIME"))).isNull();
+            assertThat(ackMode(worker, java.util.Map.of("spring.cloud.stream.bindings." + worker
+                    + "-in-0.consumer.batch-mode", "true"))).isNull();
+        }
+    }
+
     @Test
     void anApplicationsOwnSettingWins() {
         var environment = new org.springframework.core.env.StandardEnvironment();

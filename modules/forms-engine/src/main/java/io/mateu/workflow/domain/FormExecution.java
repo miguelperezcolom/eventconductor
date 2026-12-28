@@ -84,7 +84,12 @@ public record FormExecution(
         /* Which dispatch of the step the task was opened for, echoed on its completion; null on a task from an
            engine older than 2.55. */
         @HiddenInList
-        Integer attempt
+        Integer attempt,
+        /* When the answers it holds were submitted (UTC), while that submission is not finished: they are being sent
+           to the process, or their node stopped before it closed the task. Null at any other time: answers on an
+           open task without it are a draft, whoever wrote them. */
+        @HiddenInList
+        LocalDateTime submittedAt
 ) implements Identifiable {
 
     /** The shape before namespaces: none. */
@@ -109,6 +114,18 @@ public record FormExecution(
         this(id, formId, processId, stepId, stepExecutionId, status, userId, userGroup, variables, values,
                 candidateUsers, candidateGroups, priority, dueDate, followUpDate, businessKey, createdAt,
                 escalationLevel, escalatedAt, restricted, namespace, null);
+    }
+
+    /** The shape before a task said that its answers were being submitted. */
+    public FormExecution(String id, String formId, String processId, String stepId, String stepExecutionId,
+                         FormExecutionStatus status, String userId, String userGroup, List<Variable> variables,
+                         List<Value> values, List<String> candidateUsers, List<String> candidateGroups,
+                         Integer priority, LocalDateTime dueDate, LocalDateTime followUpDate, String businessKey,
+                         LocalDateTime createdAt, Integer escalationLevel, LocalDateTime escalatedAt,
+                         Boolean restricted, String namespace, Integer attempt) {
+        this(id, formId, processId, stepId, stepExecutionId, status, userId, userGroup, variables, values,
+                candidateUsers, candidateGroups, priority, dueDate, followUpDate, businessKey, createdAt,
+                escalationLevel, escalatedAt, restricted, namespace, attempt, null);
     }
 
     public FormExecution {

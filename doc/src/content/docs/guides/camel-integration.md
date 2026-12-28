@@ -78,7 +78,7 @@ workflow:
 | `xml-root` | With `format: xml`: the root element of the document sent; default `message`. |
 | `headers` | Message headers; `${var}` takes a process variable. |
 | `result` | With `in-out`: the variable the reply body lands in. |
-| `timeout` | How long the send (and the reply) may take; default `30s`. |
+| `timeout` | How long the send (and the reply) may take; default `30s`. Past it the attempt fails, retryable. Camel cannot call back a send that began, so the message may still go out and the retry send it twice — the failure says so; one that did not begin is never sent. Each endpoint sends at most 20 at once, on threads of its own. Give the component its own timeouts too (`connectTimeout`, `soTimeout`…), shorter than this one: they free the thread. |
 | `rate` | At most this many sends per period — `20/s`, `100/m`, `1000/h` — spaced evenly. Excess sends wait their turn; one whose turn is further away than `timeout` fails, retryable (the step's backoff then spreads the load). Per worker instance: with three worker pods the endpoint sees up to three times the rate. |
 
 The step's outputs are `camelMessageId` and, with `in-out`, the `result` variable.
@@ -148,7 +148,14 @@ would lose a message the engine could not take.
 polling consumer (`file`, `sftp`, `imap`) runs in each of them; the receipts drop the duplicates, and a
 claiming option of the component (`move`, `preMove`, an idempotent repository) keeps pods from reading
 the same file twice. Startup fails on a consumer whose component is missing. Without triggers nothing is
-started; `workflow.schedulers.background=false` adds the routes without starting them.
+started; the routes are added and their consumers start once the application is ready, with its definitions
+imported (an application that never gets there, because a `CommandLineRunner` does not return, consumes nothing);
+`workflow.schedulers.background=false` adds the routes without starting them.
+
+**A broker that is down at that moment.** The context's route controller decides, as for your own routes. With
+Camel's ordinary one, a consumer that cannot start fails the application. With the supervising one
+(`camel.getRouteController().supervising()`, or `camel.routecontroller.enabled=true` with Camel's Spring Boot
+starter), it is started again with the back-off and the limits you gave it, and the other triggers start.
 
 ## Payload formats
 

@@ -98,7 +98,10 @@ class CompleteTaskUseCaseTest {
         useCase.handle(new CompleteTaskCommand("fe-1", List.of(new Value("name", "John"))));
 
         ArgumentCaptor<FormExecution> captor = ArgumentCaptor.forClass(FormExecution.class);
-        verify(formExecutionRepository).save(captor.capture());
+        // The answers first, on the open task; then the same ones, closed.
+        verify(formExecutionRepository, times(2)).save(captor.capture());
+        assertThat(captor.getAllValues().getFirst().isOpen()).isTrue();
+        assertThat(captor.getAllValues().getFirst().values()).containsExactly(new Value("name", "John"));
         assertThat(captor.getValue().status()).isEqualTo(FormExecutionStatus.COMPLETED);
         assertThat(captor.getValue().values()).containsExactly(new Value("name", "John"));
     }
@@ -143,7 +146,7 @@ class CompleteTaskUseCaseTest {
         useCase.handle(new CompleteTaskCommand("fe-1", List.of()));
 
         verify(streamBridge, times(2)).send(eq("upstream"), any(TaskStatusChanged.class));
-        verify(formExecutionRepository).save(any());
+        verify(formExecutionRepository, times(2)).save(any()); // submitted, then closed
     }
 
     @Test
@@ -158,7 +161,7 @@ class CompleteTaskUseCaseTest {
         assertThatThrownBy(() -> useCase.handle(new CompleteTaskCommand("fe-1", List.of())))
                 .isInstanceOf(WorkerReply.ReplyNotAcceptedException.class);
 
-        verify(formExecutionRepository, never()).save(any());
+        verify(formExecutionRepository, never()).save(org.mockito.ArgumentMatchers.argThat(task -> !task.isOpen()));
         verify(formsMetrics, never()).taskCompleted(any(), any());
     }
 
@@ -172,7 +175,7 @@ class CompleteTaskUseCaseTest {
 
         useCase.handle(new CompleteTaskCommand("fe-1", List.of()));
 
-        verify(formExecutionRepository).save(any());
+        verify(formExecutionRepository, times(2)).save(any()); // submitted, then closed
     }
 
     @Test
@@ -272,14 +275,31 @@ class CompleteTaskUseCaseTest {
     @Test
     void aTaskClosedWhileItWasBeingCompletedKeepsItsRecord() {
         when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1")))
+                .thenReturn(Optional.of(formExecution("fe-1")))
                 .thenReturn(Optional.of(formExecution("fe-1").withStatus(FormExecutionStatus.CANCELLED)));
         formDeclares("name");
         brokerAccepts();
 
+        useCase.handle(new CompleteTaskCommand("fe-1", List.of()));
+
+        // Only the mark that it was being submitted, on the task while it was open.
+        var captor = ArgumentCaptor.forClass(FormExecution.class);
+        verify(formExecutionRepository).save(captor.capture());
+        assertThat(captor.getValue().isOpen()).isTrue();
+        verify(humanTaskEvents, never()).changed(any(), any());
+    }
+
+    /** Closed even before its answers were written on it: the engine is not told of an answer nobody waits for. */
+    @Test
+    void aTaskClosedBeforeItsAnswersAreWrittenTellsTheEngineNothing() {
+        when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1")))
+                .thenReturn(Optional.of(formExecution("fe-1").withStatus(FormExecutionStatus.CANCELLED)));
+        formDeclares("name");
+
         useCase.handle(new CompleteTaskCommand("fe-1", List.of(new Value("name", "John"))));
 
         verify(formExecutionRepository, never()).save(any());
-        verify(humanTaskEvents, never()).changed(any(), any());
+        verify(streamBridge, never()).send(anyString(), any());
     }
 
     /** A task someone picked up (ASSIGNED) is still open: its completion goes through like a pending one. */
@@ -293,7 +313,10 @@ class CompleteTaskUseCaseTest {
         useCase.handle(new CompleteTaskCommand("fe-1", List.of(new Value("name", "John"))));
 
         ArgumentCaptor<FormExecution> captor = ArgumentCaptor.forClass(FormExecution.class);
-        verify(formExecutionRepository).save(captor.capture());
+        // The answers first, on the open task; then the same ones, closed.
+        verify(formExecutionRepository, times(2)).save(captor.capture());
+        assertThat(captor.getAllValues().getFirst().isOpen()).isTrue();
+        assertThat(captor.getAllValues().getFirst().values()).containsExactly(new Value("name", "John"));
         assertThat(captor.getValue().status()).isEqualTo(FormExecutionStatus.COMPLETED);
     }
 

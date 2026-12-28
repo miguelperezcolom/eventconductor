@@ -19,7 +19,7 @@ public final class HttpCallRules {
     public static final Pattern SECRET_REFERENCE = Pattern.compile("^\\$\\{secret:[A-Za-z0-9_.-]+}$");
     /** A stored credential's name, as {@code auth: { credential: NAME }} gives it. */
     public static final Pattern CREDENTIAL_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]{0,99}");
-    private static final Pattern RETRY_ON = Pattern.compile("4xx|5xx|io|[1-5][0-9][0-9]");
+    private static final Pattern RETRY_ON = Pattern.compile("4xx|5xx|io|connect|[1-5][0-9][0-9]");
     /** A connector operation reference: {@code <connector>[@<version>]/<operation>}. */
     public static final Pattern OPERATION_REFERENCE =
             Pattern.compile("([a-z0-9][a-z0-9_.-]*)(?:@([1-9][0-9]*))?/([A-Za-z0-9][A-Za-z0-9_.-]*)");
@@ -94,7 +94,7 @@ public final class HttpCallRules {
         if (http.get("retryOn") instanceof Collection<?> retryOn) {
             for (var retry : retryOn) {
                 if (!RETRY_ON.matcher(String.valueOf(retry)).matches()) {
-                    problems.add(where + " retryOn value '" + retry + "' is not 4xx, 5xx, io or a status code.");
+                    problems.add(where + " retryOn value '" + retry + "' is not 4xx, 5xx, io, connect or a status code.");
                 }
             }
         }

@@ -100,13 +100,20 @@ public final class UpstreamInputGuard {
                 io.mateu.workflow.input.TaskReportLimits.checkResource(e.resourceName(), e.resourceUrl());
             }
             case TaskCancellationRequested e -> InputLimits.checkIdentifier(e.taskId(), "taskId");
-            case RetryProcessRequested e -> InputLimits.checkIdentifier(e.processId(), "processId");
-            case RestartProcessRequested e -> InputLimits.checkIdentifier(e.processId(), "processId");
+            case RetryProcessRequested e -> {
+                InputLimits.checkIdentifier(e.processId(), "processId");
+                checkCaller(e.caller());
+            }
+            case RestartProcessRequested e -> {
+                InputLimits.checkIdentifier(e.processId(), "processId");
+                checkCaller(e.caller());
+            }
             case PauseProcessRequested e -> InputLimits.checkIdentifier(e.processId(), "processId");
             case ResumeProcessRequested e -> InputLimits.checkIdentifier(e.processId(), "processId");
             case RetryStepExecutionRequested e -> {
                 InputLimits.checkIdentifier(e.stepExecutionId(), "stepExecutionId");
                 InputLimits.checkIdentifier(e.processId(), "processId");
+                checkCaller(e.caller());
             }
             case io.mateu.workflow.dtos.events.integration.SetProcessVariablesRequested e -> {
                 InputLimits.checkIdentifier(e.processId(), "processId");
@@ -123,6 +130,7 @@ public final class UpstreamInputGuard {
                 InputLimits.checkVariables(e.outputVariables(), "a manual step completion");
                 InputLimits.checkText(e.reason(), "an operation's reason");
                 InputLimits.checkIdentifier(e.requestedBy(), "requestedBy");
+                checkCaller(e.caller());
             }
             case io.mateu.workflow.dtos.events.integration.MigrateProcessRequested e -> {
                 InputLimits.checkIdentifier(e.processId(), "processId");
@@ -137,6 +145,7 @@ public final class UpstreamInputGuard {
                 InputLimits.checkIdentifier(e.stepId(), "stepId");
                 InputLimits.checkText(e.reason(), "an operation's reason");
                 InputLimits.checkIdentifier(e.requestedBy(), "requestedBy");
+                checkCaller(e.caller());
             }
             case io.mateu.workflow.dtos.events.integration.ProcessUpdateRequested e -> {
                 InputLimits.checkIdentifier(e.updateId(), "updateId");
@@ -167,5 +176,11 @@ public final class UpstreamInputGuard {
             InputLimits.checkIdentifier(from, what);
             InputLimits.checkIdentifier(to, what);
         });
+    }
+
+    private static void checkCaller(io.mateu.workflow.security.AuthorizationContext caller) {
+        if (caller != null) {
+            InputLimits.checkIdentifier(caller.subject(), "the caller's subject");
+        }
     }
 }

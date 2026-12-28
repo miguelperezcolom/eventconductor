@@ -2,6 +2,9 @@ package io.mateu.workflow.infra.in.embedded;
 
 import io.mateu.workflow.application.services.FactCoercer;
 import io.mateu.workflow.application.services.RuleEvaluator;
+import io.mateu.workflow.application.services.RuleFailures;
+import io.mateu.workflow.application.services.RuleUnreadableException;
+import io.mateu.workflow.application.services.SealedFactException;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.worker.api.TaskContext;
 import io.mateu.workflow.worker.api.TaskFailure;
@@ -63,13 +66,19 @@ public final class RuleTaskHandler implements TaskHandler<Map<String, Object>, M
             var result = evaluator.evaluate(id, coercer.toFacts(variables));
             var outputs = new LinkedHashMap<String, Object>();
             result.outputs().forEach((name, value) -> outputs.put(name, FactCoercer.asVariableValue(value)));
-            context.log("Rule " + id + (result.matched() ? " matched: " + result.outputs() : " did not match"));
+            // What the rule gave a value to; the values are in the process.
+            context.log("Rule " + id + (result.matched() ? " matched: " + String.join(", ", result.outputs().keySet()) : " did not match"));
             return outputs;
         } catch (TaskFailure failure) {
             throw failure;
+        } catch (SealedFactException e) {
+            // Unlike the rule's own failures, another worker, or this one once it has the key, can do it.
+            throw new TaskFailure("RULE_VARIABLE_SEALED", "Rule " + id + " could not be evaluated: " + e.getMessage(), true);
+        } catch (RuleUnreadableException e) {
+            throw new TaskFailure("RULE_UNREADABLE", "Rule " + id + " could not be evaluated: " + e.getMessage(), e.retryable());
         } catch (RuntimeException e) {
             throw new TaskFailure("RULE_EVALUATION_FAILED",
-                    "Rule " + id + " could not be evaluated: " + (e.getMessage() == null ? e : e.getMessage()), false);
+                    "Rule " + id + " could not be evaluated: " + RuleFailures.describe(e), false);
         }
     }
 }

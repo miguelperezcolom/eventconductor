@@ -115,10 +115,11 @@ class IncidentServiceTest {
     @Test
     void eachProcessOfTheBatchRetriesItsFailedStepsAndAuditsThem() {
         var service = service(100, 2, 10);
+        org.mockito.Mockito.when(operations.asking("p1", ALICE)).thenReturn(ALICE);
         service.retryInProcess("k", List.of(row("p1", "orders", "charge", "Card 1 declined", 1),
                 row("p1", "orders", "charge", "Card 1 declined", 2)), "Gateway fixed (batch b-1)", ALICE);
-        assertThat(dispatched).containsExactly(new RetryStepExecutionRequested("se-p1-charge", "p1"),
-                new RetryStepExecutionRequested("se-p1-charge", "p1"));
+        assertThat(dispatched).containsExactly(new RetryStepExecutionRequested("se-p1-charge", "p1", ALICE),
+                new RetryStepExecutionRequested("se-p1-charge", "p1", ALICE));
         verify(audit, times(2)).performed(eq("p1"), eq("orders"), anyString(), eq(OperatorAudit.RETRY_INCIDENT),
                 eq("alice"), eq("Gateway fixed (batch b-1)"), anyString());
         verify(operations).authorizeOperation(eq("orders"), eq(ALICE), anyString());

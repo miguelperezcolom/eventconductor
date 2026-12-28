@@ -43,7 +43,7 @@ operations:
       url: { type: string, from: "body.url" }
     # Creating is not idempotent (Notion takes no idempotency key): a 5xx or a lost answer may have created the
     # page already, so it is not retried blindly. A 429 or a 409 was refused before anything was written: retried.
-    retryOn: []
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       conflict: { when: "status == 409", retryable: true }
@@ -119,7 +119,7 @@ operations:
       results: { type: array, from: "body.results", description: "The blocks appended" }
     # Appending is not idempotent: after a 5xx or a lost answer the blocks may be there already — not retried
     # blindly. A 429 or a 409 was refused before anything was written: retried.
-    retryOn: []
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       conflict: { when: "status == 409", retryable: true }

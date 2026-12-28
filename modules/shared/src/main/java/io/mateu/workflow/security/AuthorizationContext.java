@@ -80,6 +80,18 @@ public record AuthorizationContext(String subject, List<String> scopes, List<Str
         return SYSTEM.equals(context) ? SYSTEM : context;
     }
 
+    /**
+     * {@code caller} as an operator's request carries it to the node that carries it out: who it is and what it is
+     * granted, without its other claims. One that would be read back as the engine itself, and is not, is left out.
+     */
+    public static AuthorizationContext carried(AuthorizationContext caller) {
+        if (caller == null || isSystem(caller)) {
+            return caller;
+        }
+        var carried = new AuthorizationContext(caller.subject(), caller.scopes(), caller.roles());
+        return SYSTEM.equals(carried) ? null : carried;
+    }
+
     public Set<String> scopeSet() {
         return Set.copyOf(scopes);
     }

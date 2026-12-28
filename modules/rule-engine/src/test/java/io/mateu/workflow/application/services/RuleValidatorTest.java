@@ -123,4 +123,35 @@ class RuleValidatorTest {
         assertThatCode(() -> validator.validateSource(document, "t.json")).doesNotThrowAnyException();
         assertThatCode(() -> validator.validateSource(null, "t.json")).doesNotThrowAnyException();
     }
+
+    private static Rule table(String... cells) {
+        return new Rule("t", "Table", null, RuleType.DECISION_TABLE, 1, 0, null, null, null,
+                List.of("category", "order.total"), List.of("discount"),
+                java.util.Arrays.stream(cells).map(cell -> new DecisionRow(List.of(cell, "*"), List.of("0"))).toList(),
+                HitPolicy.FIRST);
+    }
+
+    /**
+     * After an operator a word outside quotes is a variable: with none of that name {@code != GOLD} is true for GOLD
+     * too. It is said, and not refused: the table may compare with a process variable it does not declare.
+     */
+    @Test
+    void aCellThatComparesWithAWordOutsideQuotesIsWarnedAboutAndStillValid() {
+        for (var cell : List.of("!= GOLD", "==GOLD", ">= limits.min")) {
+            var rule = table(cell);
+            assertThatCode(() -> validator.validate(rule)).as(cell).doesNotThrowAnyException();
+            org.assertj.core.api.Assertions.assertThat(validator.warnings(rule)).as(cell).singleElement().asString()
+                    .startsWith("row 0 when[0]: ").contains("not an input of the table");
+        }
+        org.assertj.core.api.Assertions.assertThat(validator.warnings(table("*", ">= 2026-01-01"))).singleElement().asString()
+                .startsWith("row 1 when[0]: ").contains("write >= '2026-01-01'");
+    }
+
+    @Test
+    void aCellThatSaysWhatItMeansIsNotWarnedAbout() {
+        org.assertj.core.api.Assertions.assertThat(validator.warnings(table("GOLD", "'GOLD'", "!= 'GOLD'", "!= ''", "> 10", "<= -1.5",
+                "== true", "!= null", ">= order.total", "!= order.currency", "== category", ">= '2026-01-01'", "> 10 * 2", "*", ""))).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(validator.warnings(new Rule("r1", "Rule one", null, RuleType.EXPRESSION, 1, 0,
+                null, "category != GOLD", List.of(new Assignment("out", "1")), null, null, null, null))).isEmpty();
+    }
 }

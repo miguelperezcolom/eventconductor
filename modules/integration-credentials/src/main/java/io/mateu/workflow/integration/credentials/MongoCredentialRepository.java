@@ -1,11 +1,13 @@
 package io.mateu.workflow.integration.credentials;
 
 import io.mateu.workflow.infra.out.mongo.MongoDocuments;
+import io.mateu.workflow.infra.out.mongo.MongoMutex;
 import org.bson.Document;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 
 import java.time.Instant;
 import java.util.List;
@@ -19,11 +21,16 @@ public final class MongoCredentialRepository implements CredentialRepository {
 
     static final String CREDENTIALS = "ec_credential";
     static final String AUDIT = "ec_credential_audit";
+    static final String LOCKS = "ec_credential_lock";
+    /** How long a node that died holding a credential is waited for; a live one renews it. */
+    private static final long LEASE_MS = 30_000;
 
     private final MongoTemplate mongo;
+    private final MongoMutex mutex;
 
     public MongoCredentialRepository(MongoTemplate mongo) {
         this.mongo = mongo;
+        this.mutex = new MongoMutex(mongo, LOCKS, LEASE_MS);
         mongo.getCollection(AUDIT).createIndex(com.mongodb.client.model.Indexes.ascending("credentialName", "at"));
     }
 
@@ -63,8 +70,21 @@ public final class MongoCredentialRepository implements CredentialRepository {
     }
 
     @Override
+    public <T> T locked(String name, java.util.function.Function<Optional<Stored>, T> work) {
+        return mutex.with(name, () -> work.apply(find(name)));
+    }
+
+    /** Only while the document is the one read: a use is never worth writing old secrets over new ones. */
+    @Override
     public void touch(String name, Instant usedAt) {
-        find(name).ifPresent(stored -> update(new Stored(stored.credential().withLastUsedAt(usedAt), stored.secrets())));
+        var document = mongo.findById(name, Document.class, CREDENTIALS);
+        if (document == null) {
+            return;
+        }
+        var stored = read(document);
+        var touched = MongoDocuments.toJson(new Stored(stored.credential().withLastUsedAt(usedAt), stored.secrets()));
+        mongo.updateFirst(Query.query(Criteria.where("_id").is(name).and("json").is(document.getString("json"))),
+                new Update().set("json", touched), CREDENTIALS);
     }
 
     @Override

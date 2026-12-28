@@ -464,4 +464,22 @@ class MongoStoresTest {
         assertThat(store.pending(FlowControlStore.Kind.THROTTLE)).isEqualTo(1);
         assertThat(store.pending(FlowControlStore.Kind.DEBOUNCE_ASIDE)).isEqualTo(1);
     }
+
+    /** What a failed process gives up: its places in the queues, not what it has. */
+    @Test
+    void leavingTheQueuesKeepsWhatIsHeld() {
+        var locks = new MongoLockService(MongoTestDatabase.fresh());
+        locks.init();
+        locks.acquire("booking", "B-1", "p1", null);
+        locks.acquire("room", "101", "p2", null);
+        locks.acquire("booking", "B-1", "p2", "s2");
+        locks.acquire("booking", "B-1", "p3", null);
+        assertThat(locks.heldBy("p2")).containsExactly(new LockService.Held("room", "101"));
+
+        locks.leaveQueues("p2");
+
+        assertThat(locks.heldBy("p2")).containsExactly(new LockService.Held("room", "101"));
+        assertThat(locks.release("booking", "B-1", "p1")).map(LockService.Grant::processId).contains("p3");
+        assertThat(locks.heldBy("p1")).isEmpty();
+    }
 }

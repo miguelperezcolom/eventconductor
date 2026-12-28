@@ -11,6 +11,9 @@ import io.mateu.workflow.dtos.events.integration.RetryStepExecutionRequested;
 import io.mateu.workflow.application.usecases.stepexecution.retry.RetryStepExecutionCommand;
 import io.mateu.workflow.application.usecases.stepexecution.retry.RetryStepExecutionUseCase;
 import io.mateu.workflow.infra.in.ui.adapters.StepExecutionsCrudAdapter;
+import io.mateu.workflow.application.services.ProcessOperationsService;
+import io.mateu.workflow.application.usecases.process.operate.OperatorAudit;
+import io.mateu.workflow.security.AuthorizationContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Scope;
@@ -63,20 +66,39 @@ public class StepExecutions extends FilteredAutoCrud<StepExecutionFilters, StepE
         // the engine retries the step a row names whatever process the row says it is of.
         var store = steps == null ? null : steps.getIfAvailable();
         var gate = operations == null ? null : operations.getIfAvailable();
+        var caller = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller();
         var requests = new java.util.ArrayList<RetryStepExecutionRequested>();
         for (var row : selectedRows) {
             if (store == null) {
-                requests.add(new RetryStepExecutionRequested(row.id(), row.processId()));
+                requests.add(new RetryStepExecutionRequested(row.id(), row.processId(), asking(gate, row.processId(), caller)));
             } else {
                 store.findById(row.id()).ifPresent(step ->
-                        requests.add(new RetryStepExecutionRequested(row.id(), step.getProcessId())));
+                        requests.add(new RetryStepExecutionRequested(row.id(), step.getProcessId(), asking(gate, step.getProcessId(), caller))));
             }
         }
         if (gate != null) {
-            var caller = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller();
             io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> requests.forEach(request ->
                     gate.authorizeCommand(request.processId(), "retry a step of", caller)));
         }
-        requests.forEach(upstreamEventPublisher::publish);
+        // One the engine would leave as it is does not hold the others back; the first of those is told.
+        io.mateu.uidl.UserFacingException notNow = null;
+        for (var request : requests) {
+            try {
+                if (gate != null) {
+                    io.mateu.workflow.infra.in.ui.ConsoleRefusals.shownWhyNot(() -> gate.refusePickUpNotApplied(request.processId(),
+                            request.stepExecutionId(), OperatorAudit.RETRY_STEP, caller));
+                }
+                upstreamEventPublisher.publish(request);
+            } catch (io.mateu.uidl.UserFacingException refused) {
+                notNow = notNow == null ? refused : notNow;
+            }
+        }
+        if (notNow != null) {
+            throw notNow;
+        }
+    }
+
+    private static AuthorizationContext asking(ProcessOperationsService gate, String processId, AuthorizationContext caller) {
+        return gate == null ? null : gate.asking(processId, caller);
     }
 }

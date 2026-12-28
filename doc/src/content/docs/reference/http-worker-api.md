@@ -122,14 +122,15 @@ engine keeps in one value (1 MiB) is cut, not refused.
 
 ## `POST /deactivate` (2.51)
 
-The worker is stopping. Call it before you close a long-poll:
+The worker is stopping. Call it before you close a long-poll or a task stream:
 
 ```json
 { "workerId": "py-1" }
 ```
 
 The worker's activations waiting on the engine answer at once, with no tasks. Answer `200`
-`{"ended": 1}`, with how many ended; `400` without a `workerId`.
+`{"ended": 1}`, with how many ended; `400` without a `workerId`. Its [task streams](/guides/http-workers/#task-streams-sse)
+on that node end too: read what was already on the way to the end, and give back what you will not run.
 
 **Why:** a servlet container does not notice that a caller hung up while it holds the request. Without this
 call, the engine leases the next task to the stopped worker's request until its `waitMs` runs out. Nobody reads

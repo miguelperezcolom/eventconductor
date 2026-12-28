@@ -101,23 +101,32 @@ final class ClientCredentialsTokens {
             throw new CredentialUnavailableException("UNREACHABLE", "credential '" + credential + "': interrupted", e);
         }
         if (response.statusCode() / 100 != 2) {
-            // 4xx: the client is not (or no longer) accepted — a person has to look; 5xx: try again later.
-            boolean clientError = response.statusCode() / 100 == 4;
-            throw new CredentialUnavailableException(clientError ? "TOKEN_REFUSED" : "UNREACHABLE", "credential '"
+            // A person has to look only when the client is not (or no longer) accepted; anything else may pass.
+            var refused = OAuth2TokenEndpoint.permanent(response.statusCode(), error(response.body()));
+            throw new CredentialUnavailableException(refused ? "TOKEN_REFUSED" : "UNREACHABLE", "credential '"
                     + credential + "': the token endpoint answered " + response.statusCode());
         }
         try {
             var body = JSON.readTree(response.body());
             var token = body.path("access_token").asText(null);
             if (token == null || token.isBlank()) {
-                throw new CredentialUnavailableException("TOKEN_REFUSED", "credential '" + credential
+                throw new CredentialUnavailableException("UNREACHABLE", "credential '" + credential
                         + "': the token endpoint's answer has no access_token");
             }
             var expiresIn = body.path("expires_in").asLong(3600);
             return new Token(token, clock.instant().plusSeconds(Math.max(expiresIn, 61)));
         } catch (java.io.IOException e) {
-            throw new CredentialUnavailableException("TOKEN_REFUSED", "credential '" + credential
+            // The page of a proxy, or of a maintenance: it says nothing about the secret.
+            throw new CredentialUnavailableException("UNREACHABLE", "credential '" + credential
                     + "': the token endpoint's answer is not JSON", e);
+        }
+    }
+
+    private static String error(String body) {
+        try {
+            return JSON.readTree(body).path("error").asText(null);
+        } catch (java.io.IOException notJson) {
+            return null;
         }
     }
 }

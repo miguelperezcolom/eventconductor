@@ -41,6 +41,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * unanswered, so the worker is pushed only what it can start. Tasks pushed while the worker is busy wait in a
  * buffer and are handed out, at most {@code max} at a time, by the next {@link #receive}.
  *
+ * <p><b>Stopping.</b> {@link #deactivate} has the engine end the stream, and gives back what it pushed and nobody
+ * received. An engine that does not end it is hung up on after a second, and one that does not answer has five
+ * seconds for all of it: the tasks are then left to their leases. {@link #start} makes it ready to be used again.
+ *
  * <p><b>Connection.</b> Same URL, extra headers ({@code headers.*}) and API key header as the HTTP transport,
  * on the JDK {@link HttpClient}. A stream the engine ends (its {@code max-duration}, a redeploy) is reopened
  * on the next {@link #receive}; a stream that fails, or stays silent for three of the engine's keepalives, is
@@ -57,6 +61,8 @@ public final class SseTaskTransport implements RemoteTaskTransport {
     private static final Duration MIN_LIFETIME = Duration.ofSeconds(1);
     /** How often a receive that waits looks at whether its stream is still alive. */
     private static final long SLICE_MS = 200;
+    /** How long the engine has to end the stream of a worker that is stopping. */
+    private static final Duration LAST_EVENTS = Duration.ofSeconds(1);
 
     private final HttpLongPollTransport.Config config;
     private final HttpLongPollTransport replies;
@@ -67,6 +73,7 @@ public final class SseTaskTransport implements RemoteTaskTransport {
     private final Object lock = new Object();
     private volatile Connection connection;
     private volatile boolean closed;
+    private volatile boolean stopping;
 
     public SseTaskTransport(HttpLongPollTransport.Config config) {
         this(config, HttpClient.newBuilder().connectTimeout(config.connectTimeout())
@@ -84,13 +91,19 @@ public final class SseTaskTransport implements RemoteTaskTransport {
 
     @Override
     public void start(CancellationListener cancellations) {
+        synchronized (lock) {
+            // Stopped and started again: nothing of the last run is left but the flags.
+            connection = null;
+            closed = false;
+            stopping = false;
+        }
         replies.start(cancellations);
     }
 
     @Override
     public List<RemoteTask> receive(List<String> topics, int max, Duration lease, Duration wait)
             throws RemoteTransportException, InterruptedException {
-        if (max <= 0) {
+        if (max <= 0 || stopping) {
             return List.of();
         }
         var ready = take(max);
@@ -107,6 +120,9 @@ public final class SseTaskTransport implements RemoteTaskTransport {
                 tasks.add(first);
                 buffer.drainTo(tasks, max - 1);
                 return tasks;
+            }
+            if (stopping) {
+                return List.of();
             }
             if (stream.idleFor() > stream.idleTimeout.toNanos()) {
                 stream.fail(new IOException("no event for " + stream.idleTimeout + " (keepalives stopped)"));
@@ -196,6 +212,7 @@ public final class SseTaskTransport implements RemoteTaskTransport {
         var stream = new Connection(response.body(), max);
         var thread = new Thread(stream::read, "ec-remote-sse-" + connections.incrementAndGet());
         thread.setDaemon(true);
+        stream.reader = thread;
         thread.start();
         log.debug("Task stream opened at {} for up to {} task(s)", streamUrl, max);
         return stream;
@@ -267,6 +284,75 @@ public final class SseTaskTransport implements RemoteTaskTransport {
     }
 
     @Override
+    public boolean pushes() {
+        return true;
+    }
+
+    @Override
+    public void deactivate() throws RemoteTransportException {
+        stopping = true;
+        Connection stream;
+        synchronized (lock) {
+            stream = connection;
+        }
+        var deadline = System.nanoTime() + replies.stopWithin().toNanos();
+        try {
+            RemoteTransportException refused = null;
+            try {
+                replies.deactivate();
+            } catch (RemoteTransportException e) {
+                if (e.status() == 0) {
+                    throw e; // no answer: nor to the tasks given back
+                }
+                refused = e;
+            }
+            if (stream != null) {
+                stream.reader.join(LAST_EVENTS); // what was on its way arrives before the end of the stream
+                stream.close();
+            }
+            giveBack(deadline);
+            if (refused != null) {
+                throw refused;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            if (stream != null) {
+                stream.close();
+            }
+            var left = take(Integer.MAX_VALUE).size();
+            if (left > 0) {
+                log.info("{} task(s) not started before stopping are left to their leases: the engine does not answer", left);
+            }
+        }
+    }
+
+    /** What was pushed and nobody received, while the engine answers and until {@code deadline}, for all of it. */
+    private void giveBack(long deadline) throws RemoteTransportException {
+        for (var task = buffer.poll(); task != null; task = buffer.poll()) {
+            var left = Duration.ofNanos(deadline - System.nanoTime());
+            if (left.toMillis() <= 0) {
+                buffer.add(task);
+                return;
+            }
+            log.info("Task {} was not started before stopping; it is given back to the engine", task.describe());
+            try {
+                replies.release(task, left);
+            } catch (RemoteTransportException e) {
+                log.info("Could not give back task {} ({}); its lease will expire", task.describe(), e.getMessage());
+                if (e.status() == 0) {
+                    throw e; // no answer: nor to the next one
+                }
+            }
+        }
+    }
+
+    @Override
+    public void release(RemoteTask task) throws RemoteTransportException {
+        replies.release(task);
+    }
+
+    @Override
     public String describe() {
         return "SSE task stream from " + streamUrl + " (replies over HTTP)";
     }
@@ -300,6 +386,7 @@ public final class SseTaskTransport implements RemoteTaskTransport {
         volatile long endedAt;
         volatile Throwable failure;
         volatile boolean closing;
+        Thread reader;
         final long openedAt = System.nanoTime();
         volatile long lastEvent = openedAt;
         volatile Duration idleTimeout = DEFAULT_IDLE;

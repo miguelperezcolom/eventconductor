@@ -62,7 +62,11 @@ public class JdbcFlowControlStore implements FlowControlStore {
     }
 
     private void ensureRow(String keyId, String scope, String flowKey) {
-        var exists = jdbc.queryForObject("SELECT COUNT(*) FROM flow_control_key WHERE id = ?", Long.class, keyId);
+        // In a transaction: a web request may already hold a connection (Spring's open-in-view), and a query outside
+        // one would ask the pool for a second. As many requests at once as the pool has connections would then each
+        // wait for the others.
+        var exists = transactions.execute(status ->
+                jdbc.queryForObject("SELECT COUNT(*) FROM flow_control_key WHERE id = ?", Long.class, keyId));
         if (exists != null && exists > 0) {
             return;
         }

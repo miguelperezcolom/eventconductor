@@ -50,7 +50,7 @@ class RuleScreensPublishTest {
     }
 
     private static RuleRow definition(String json) {
-        return new RuleRow(null, null, null, 0, json);
+        return new RuleRow(null, null, null, 0, json, null);
     }
 
     private String sent() {

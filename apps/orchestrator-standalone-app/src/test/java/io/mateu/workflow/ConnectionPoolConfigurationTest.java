@@ -38,4 +38,10 @@ class ConnectionPoolConfigurationTest {
         assertThat(hikari.getMaximumPoolSize()).isEqualTo(16);   // DB_POOL_SIZE default
         assertThat(hikari.getConnectionTimeout()).isEqualTo(20_000);  // DB_CONNECTION_TIMEOUT default
     }
+
+    /** With open-in-view a request keeps its connection until it has answered, and a burst of them empties the pool. */
+    @Test
+    void aRequestDoesNotKeepItsConnectionUntilItAnswers(@Autowired org.springframework.context.ApplicationContext context) {
+        assertThat(context.getBeansOfType(org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor.class)).isEmpty();
+    }
 }

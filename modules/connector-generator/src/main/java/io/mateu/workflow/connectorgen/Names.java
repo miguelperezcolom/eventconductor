@@ -12,7 +12,8 @@ final class Names {
     /** Words JEXL reads as operators or literals: such a property is read as {@code body['size']}, not {@code body.size}. */
     private static final Set<String> JEXL_RESERVED = Set.of("and", "or", "not", "eq", "ne", "lt", "gt", "le", "ge",
             "div", "mod", "size", "empty", "new", "var", "let", "const", "return", "if", "else", "for", "while", "do",
-            "continue", "break", "function", "true", "false", "null", "NaN");
+            "continue", "break", "function", "true", "false", "null", "NaN", "switch", "case", "default", "try", "catch",
+            "finally", "throw", "instanceof");
 
     private static final int MAX = 100;
 
@@ -70,6 +71,15 @@ final class Names {
         words.stream().skip(1).forEach(word -> name.append(capitalize(word)));
         var result = Character.isDigit(name.charAt(0)) ? "_" + name : name.toString();
         return truncate(result);
+    }
+
+    /**
+     * An {@link #identifier} an expression can name: a word of the expression language is not one ({@code ${size}} does
+     * not parse), so {@code size} is {@code sizeValue}.
+     */
+    static String inputName(String raw) {
+        var name = identifier(raw);
+        return JEXL_RESERVED.contains(name) ? name + "Value" : name;
     }
 
     /** {@code pet-store_items} → {@code PetStoreItems}. */

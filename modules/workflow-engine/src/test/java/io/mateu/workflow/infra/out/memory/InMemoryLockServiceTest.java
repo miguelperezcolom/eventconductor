@@ -169,4 +169,20 @@ class InMemoryLockServiceTest {
         assertThat(locks.release("booking", "B1", "p1")).isEmpty();
         assertThat(locks.tryAcquire("booking", "B1", "p2")).isEqualTo(io.mateu.workflow.application.out.LockService.Outcome.ACQUIRED);
     }
+
+    /** What a failed process gives up: its places in the queues, not what it has. */
+    @Test
+    void leavingTheQueuesKeepsWhatIsHeld() {
+        locks.acquire("booking", "B-1", "p1", null);
+        locks.acquire("room", "101", "p2", null);
+        locks.acquire("booking", "B-1", "p2", "s2");
+        locks.acquire("booking", "B-1", "p3", null);
+        assertThat(locks.heldBy("p2")).containsExactly(new io.mateu.workflow.application.out.LockService.Held("room", "101"));
+
+        locks.leaveQueues("p2");
+
+        assertThat(locks.heldBy("p2")).containsExactly(new io.mateu.workflow.application.out.LockService.Held("room", "101"));
+        assertThat(locks.release("booking", "B-1", "p1")).map(Grant::processId).contains("p3");
+        assertThat(locks.heldBy("p1")).isEmpty();
+    }
 }

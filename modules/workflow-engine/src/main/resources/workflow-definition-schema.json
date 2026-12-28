@@ -1274,7 +1274,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "Failures the step's retries apply to: 5xx, 4xx, io or specific codes. Default [5xx, io] — a 4xx is not retried."
+              "description": "Failures the step's retries apply to: 5xx, 4xx, io, connect (the part of io where the request was not sent: connection refused, DNS, TLS) or specific codes. Default [5xx, io] — a 4xx is not retried."
             },
             "errorWhen": {
               "type": [

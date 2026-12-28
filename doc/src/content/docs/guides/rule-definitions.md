@@ -68,6 +68,12 @@ Each row's `when` has one cell per input, and its `then` one JEXL expression per
 
 A cell is a **number** when it is a plain decimal literal — an optional minus, digits without a leading zero, an optional fraction: `100`, `-3`, `99.5`, `0.50`. Anything else is text: `12F` and `12D` (two seats, not the Java float 12.0 twice), `0123` (a code keeps its zeros), `1E5`, `NaN`. Process variables are typed by the same test before the rule sees them (see [Rule evaluation](/guides/rule-evaluation/#facts)), so a cell and a variable holding the same text are always the same kind of value, and a text equals a number only when it is that number written plainly: the row for `0123` does not answer `123`, nor the other way round. An operator cell asks for a number and still reads one leniently: `> 5000` matches the zip code `08001`.
 
+:::caution[After an operator, quote the text]
+What follows an operator is an expression, so there a word is the name of a variable: `!= GOLD` compares with a variable called `GOLD`, and when the process has none it matches every category, `GOLD` too. Write `!= 'GOLD'`. A date is the same: `>= '2026-01-01'`, since without quotes it is a subtraction. `GOLD` alone, with no operator, is the text.
+
+A table that compares with a word that is not one of its `inputs`, or with a date outside quotes, is saved with a warning: in the rule's page, in the answer of the MCP tools `validateRule` and `saveRule`, and in the log, which is where an import says it. It is not refused, because a cell may compare with a process variable the table does not declare: `<= creditLimit`.
+:::
+
 **Hit policies:**
 
 - `FIRST` (default): the first matching row wins; its outputs are the result.

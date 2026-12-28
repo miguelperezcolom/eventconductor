@@ -76,7 +76,7 @@
           }
         },
         "successStatus": {"type": "array", "items": {"type": "integer"}},
-        "retryOn": {"type": "array", "items": {"anyOf": [{"type": "string", "pattern": "^(4xx|5xx|io|[1-5][0-9][0-9])$"}, {"type": "integer", "minimum": 100, "maximum": 599}]}},
+        "retryOn": {"type": "array", "items": {"anyOf": [{"type": "string", "pattern": "^(4xx|5xx|io|connect|[1-5][0-9][0-9])$"}, {"type": "integer", "minimum": 100, "maximum": 599}]}},
         "errorWhen": {"type": "string", "description": "JEXL over {status, headers, body} that fails a response the status accepted (Slack's ok: false)."},
         "errors": {
           "type": "object",

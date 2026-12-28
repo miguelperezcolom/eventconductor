@@ -5,6 +5,8 @@ import org.apache.camel.CamelContext;
 import org.apache.camel.ProducerTemplate;
 import org.apache.camel.RoutesBuilder;
 import org.apache.camel.impl.DefaultCamelContext;
+import org.apache.camel.spi.ThreadPoolProfile;
+import org.apache.camel.util.concurrent.ThreadPoolRejectedPolicy;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
@@ -20,9 +22,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.core.env.Environment;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Serves each endpoint under {@code workflow.camel.endpoints} as task {@code camel-<name>@1}: one
@@ -38,22 +43,45 @@ import java.util.Map;
 @EnableConfigurationProperties(CamelWorkerProperties.class)
 public class CamelWorkerAutoConfiguration {
 
+    /** How many sends to one endpoint go on at once; the next ones wait, within their timeout. */
+    private static final int SENDS_AT_ONCE = 20;
+
     /** The handlers, by endpoint name. */
     public static final class CamelEndpoints implements AutoCloseable {
         private final Map<String, CamelSendHandler> handlers = new LinkedHashMap<>();
         private final CamelWorkerProperties properties;
-        private final ProducerTemplate producer;
+        private final List<ProducerTemplate> producers = new ArrayList<>();
+        private final List<ExecutorService> executors = new ArrayList<>();
+        private final CamelContext camel;
 
         public CamelEndpoints(CamelWorkerProperties properties, CamelContext camel) {
             this.properties = properties;
-            this.producer = camel.createProducerTemplate();
+            this.camel = camel;
             properties.getEndpoints().forEach((name, endpoint) -> {
                 if (!name.matches("[a-z0-9][a-z0-9-]*")) {
                     throw new IllegalArgumentException("workflow.camel.endpoints." + name
                             + ": an endpoint name is lower case letters, digits and '-' (it becomes task camel-" + name + "@1)");
                 }
-                handlers.put(name, new CamelSendHandler(name, endpoint, camel, producer));
+                handlers.put(name, new CamelSendHandler(name, endpoint, camel, producer(name)));
             });
+        }
+
+        /** Threads of its own for each endpoint: a destination that hangs takes only those, not the others' sends. */
+        private ProducerTemplate producer(String name) {
+            var profile = new ThreadPoolProfile("eventconductor-camel-" + name);
+            profile.setPoolSize(SENDS_AT_ONCE);
+            profile.setMaxPoolSize(SENDS_AT_ONCE);
+            profile.setAllowCoreThreadTimeOut(true);
+            profile.setKeepAliveTime(60L);
+            profile.setTimeUnit(TimeUnit.SECONDS);
+            profile.setMaxQueueSize(1_000);
+            profile.setRejectedPolicy(ThreadPoolRejectedPolicy.Abort); // the default would hang the task's own thread
+            var executor = camel.getExecutorServiceManager().newThreadPool(this, "camel-" + name, profile);
+            executors.add(executor);
+            var producer = camel.createProducerTemplate();
+            producer.setExecutorService(executor);
+            producers.add(producer);
+            return producer;
         }
 
         public CamelSendHandler handler(String name) {
@@ -72,7 +100,10 @@ public class CamelWorkerAutoConfiguration {
 
         @Override
         public void close() throws Exception {
-            producer.close();
+            for (var producer : producers) {
+                producer.close();
+            }
+            executors.forEach(camel.getExecutorServiceManager()::shutdownNow);
         }
     }
 

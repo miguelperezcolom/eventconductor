@@ -78,6 +78,8 @@ The definition's `processLock` is taken again the way a [restart](/guides/starti
 
 A step-level critical section (`LOCK` … `UNLOCK`) is different, because the `LOCK` step that opened it is upstream and is not re-run. When the reopened steps include work inside a section the process no longer holds (its `UNLOCK` is reopened too, or there is none), the lock is taken again, without queueing. If another process holds it by now, the retry point **moves back to the section's `LOCK` step**, which re-runs and queues for the lock like any `LOCK`. The audit line says which happened. The re-run never enters a critical section without its lock. When there is a `processLock` too, it comes first: if the process has to queue for it, the retry point moves back to the `LOCK` step as well.
 
+When the retry reopens several `LOCK` steps, the process gives their locks back and takes each one when the flow gets to it. With a later one in hand while it queued for an earlier one, it could be what the holder of that one waits for. A restart does the same.
+
 A parallel branch that the retry does not reopen, but that is inside a section, waits for the lock too. So does a process brought back by the other operations: **retry** (the process, one of its steps, or many at once in a batch) and **complete step**, when it reopens a failed process. Nothing moves back there. The section's `LOCK` step goes to `WAITING_ON_LOCK`, takes its place in the queue, and says "Waiting to take its lock again: the process gave it up when it stopped". The steps of the section start once it has the lock; the ones already completed are not run again, and steps outside the section do not wait. Several locks are taken in the order of the flow. A process that never let its locks go (`PAUSED`, or `ERROR` with `processLock.holdOnError`) goes on with them.
 
 ## Loops and forEach
@@ -99,7 +101,34 @@ An iteration of a forEach that has already failed is refused ("complete or retry
 
 None of the operations applies to a finished process: `COMPLETED`, `CANCELLED` (use retry or restart, which revive what the cancel stopped), `COMPENSATED` and `COMPENSATION_FAILED`. A failed process whose **saga rollback is under way** — a compensation is about to run, is running or is waiting out a retry — is refused for complete-step and retry-from-step: the rollback is undoing exactly what they would build on. Once it ends the process is `COMPENSATED` or `COMPENSATION_FAILED`, finished either way. Setting variables is allowed during a rollback; it moves no step.
 
-The process commands follow the same rule. **Retry, restart and step retry** are refused (`409`; skipped as *not applicable* by a batch or an incident's "Retry all") while the rollback is under way and after it ran — a cancel in between does not make the process retryable again. **Cancel** is refused on a `COMPENSATED` or `COMPENSATION_FAILED` process; on one that is still rolling back it stops the compensations that have not run and leaves the process `COMPENSATION_FAILED`, with what was and was not undone readable on its steps. Two more stopped processes are not revived: one whose business key a later run took (`businessKeyPolicy`), and a child process whose parent `PROCESS` step has since started another child. And a step retry is refused for a failure the flow already handled — the step's group routed it through `onError`/`onTimeout` — since running the step again would open a second path beside the route.
+The process commands follow the same rule. **Retry, restart and step retry** are refused (`409`; skipped as *not applicable* by a batch or an incident's "Retry all") while the rollback is under way and after it ran — a cancel in between does not make the process retryable again. **Cancel** is refused on a `COMPENSATED` or `COMPENSATION_FAILED` process; on one that is still rolling back it stops the compensations that have not run and leaves the process `COMPENSATION_FAILED`, with what was and was not undone readable on its steps. Two more stopped processes are not revived: one whose business key a later run took (`businessKeyPolicy`), and a child process its parent [no longer waits for](#a-failed-child-process). And a step retry is refused for a failure the flow already handled — the step's group routed it through `onError`/`onTimeout` — since running the step again would open a second path beside the route.
+
+### A failed child process
+
+When a child process fails, so does the `PROCESS` step that started it, and usually its parent. There are two ways on:
+
+- **Retry the parent.** Its step starts a **new** child process.
+- **Retry the child** — or restart it, retry or complete its failed step, or retry it from a step. The parent goes on with it: its `PROCESS` step goes back to waiting for that child, with its whole `timeout` ahead, and the parent goes back to `RUNNING`, and so do the processes above it. When the child completes, the step completes with its output, as if the child had never failed. If another step of the parent failed too, the parent stays in `ERROR` until that one is dealt with; if the `PROCESS` step has a compensation, the child is refused instead, because its work would be undone as soon as it was done.
+
+A parent that went on without the child is left alone, and the child is picked up by itself: one that completed, or whose `forEach` goes on with the other items (`onIterationFailure: continue`).
+
+With [namespaces or flow authorization](/guides/security/) on, getting the parent going is operating it: whoever picks the child up has to be allowed to operate the parent, and every process above that would go on. If they are not, the child is refused, and somebody who is has to do it. The log of each process that goes on says who picked the child up.
+
+A request that is refused says why, in the console too. One that was accepted and could not be carried out, or that came from the console, is also in the log of the child (*Operations* tab). With namespaces or flow authorization on, that line does not say what became of the parent: more people may read the child than the parent.
+
+Do one or the other. When both are retried, in a batch or an incident's "Retry all", the first one does it and the second is refused, so the work is not done twice.
+
+The child is refused (`409`, with the reason) when its parent no longer waits for it:
+
+| The parent… | What to do |
+|---|---|
+| was rolled back, or is rolling back | nothing: the child's work would be for nobody. Start a new process |
+| was cancelled | retry the parent |
+| went on another way: the step's `onTimeoutStepId`, its group's route, or completed by hand | nothing |
+| has started another child, or is starting it | operate on that one |
+| ran the child for an item of a `forEach` that failed | retry the parent: it runs the failed items again |
+| has another failed step, and this one has a compensation | retry the parent. Or retry that step first and then this process: that step does not run until this process is picked up too |
+| failed and gave up a lock it needs (its `processLock`, or a section it is inside) | retry the parent: it takes the lock first. With `holdOnError` the lock is still its own, and the child can be retried |
 
 ## AGENT invocations
 

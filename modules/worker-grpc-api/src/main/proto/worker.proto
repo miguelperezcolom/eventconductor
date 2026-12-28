@@ -33,6 +33,8 @@ message WorkerMessage {
     Log log = 6;
     Resource resource = 7;
     Variables variables = 8;
+    Stopping stopping = 9;
+    Release release = 10;
   }
 }
 
@@ -86,6 +88,17 @@ message Log {
   string lease_token = 5;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
 }
 
+// The worker is stopping: no more tasks on this stream, which stays open for the answers of the ones it runs.
+// An engine that does not know it answers Error{INVALID, kind: "unknown"} and goes on as before.
+message Stopping {
+}
+
+// A task the worker was handed and will not run: the engine offers it to another worker now, not when its lease expires.
+message Release {
+  string task_id = 1;
+  string lease_token = 2;        // Task.lease_token
+}
+
 // Something the task produced, by link (a document, a report).
 message Resource {
   string task_id = 1;
@@ -132,7 +145,7 @@ message Task {
   string initiator_token = 14;       // the engine's signed statement of who the process runs for, to exchange for a token (RFC 8693); empty: none
 }
 
-// The message with request_id was taken. kind: hello, complete, fail, heartbeat, log, resource, variables.
+// The message with request_id was taken. kind: hello, complete, fail, heartbeat, log, resource, variables, stopping, release.
 message Ack {
   string task_id = 1;
   string kind = 2;

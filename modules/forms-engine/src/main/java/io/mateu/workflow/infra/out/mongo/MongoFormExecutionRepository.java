@@ -9,6 +9,7 @@ import io.mateu.workflow.domain.FormExecutionStatus;
 import io.mateu.workflow.domain.TaskCaller;
 import io.mateu.workflow.domain.TaskPage;
 import io.mateu.workflow.domain.TaskQuery;
+import io.mateu.workflow.infra.out.shared.TaskSealing;
 import org.bson.Document;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -43,12 +44,22 @@ public class MongoFormExecutionRepository implements FormExecutionRepository {
         tasks.createIndex(com.mongodb.client.model.Indexes.ascending("stepExecutionId"));
     }
 
-    private static FormExecution read(Document document) {
-        return document == null ? null : JsonSerializer.pojoFromJson(document.getString("json"), FormExecution.class);
+    /** Variables and answers are stored sealed when there is a key: see {@link TaskSealing}. */
+    private io.mateu.workflow.crypto.VariableEncryption encryption = io.mateu.workflow.crypto.VariableEncryption.DISABLED;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void encryption(io.mateu.workflow.crypto.VariableEncryption encryption) {
+        this.encryption = encryption == null ? io.mateu.workflow.crypto.VariableEncryption.DISABLED : encryption;
     }
 
-    private static Document document(FormExecution task) {
-        return new Document("_id", task.id()).append("json", JsonSerializer.toJson(task))
+    private FormExecution read(Document document) {
+        return document == null ? null
+                : TaskSealing.open(JsonSerializer.pojoFromJson(document.getString("json"), FormExecution.class), encryption);
+    }
+
+    private Document document(FormExecution task) {
+        return new Document("_id", task.id())
+                .append("json", JsonSerializer.toJson(TaskSealing.seal(task, encryption)))
                 .append("status", task.status() == null ? null : task.status().name())
                 .append("formId", task.formId())
                 .append("processId", task.processId())
@@ -69,8 +80,18 @@ public class MongoFormExecutionRepository implements FormExecutionRepository {
     }
 
     @Override
+    public boolean create(FormExecution task) {
+        try {
+            mongo.insert(document(task), COLLECTION);
+            return true;
+        } catch (org.springframework.dao.DuplicateKeyException alreadyThere) {
+            return false;
+        }
+    }
+
+    @Override
     public List<FormExecution> findAll() {
-        return mongo.findAll(Document.class, COLLECTION).stream().map(MongoFormExecutionRepository::read).toList();
+        return mongo.findAll(Document.class, COLLECTION).stream().map(this::read).toList();
     }
 
     @Override
@@ -79,7 +100,7 @@ public class MongoFormExecutionRepository implements FormExecutionRepository {
             return List.of();
         }
         return mongo.find(Query.query(Criteria.where("stepExecutionId").is(stepExecutionId)), Document.class, COLLECTION)
-                .stream().map(MongoFormExecutionRepository::read).toList();
+                .stream().map(this::read).toList();
     }
 
     @Override
@@ -105,7 +126,7 @@ public class MongoFormExecutionRepository implements FormExecutionRepository {
         }
         var now = TaskInboxOrder.nowUtc();
         var matching = mongo.find(Query.query(criteria), Document.class, COLLECTION).stream()
-                .map(MongoFormExecutionRepository::read)
+                .map(this::read)
                 .filter(task -> TaskVisibility.canSee(task, caller))
                 .filter(task -> TaskVisibility.inScope(task, caller, query.scope()))
                 .filter(task -> query.minPriority() == null || task.priorityOrDefault() >= query.minPriority())

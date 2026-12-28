@@ -56,7 +56,8 @@ public class RuleRuntimeAutoConfiguration {
     public RuleSource restRuleSource(RulesRuntimeProperties properties, RuleJsonMapper ruleJsonMapper,
                                      RuleRuntimeMetrics metrics) {
         return new CachingRuleSource(
-                new RestRuleSource(properties.getCatalog().getUrl(), ruleJsonMapper),
+                new RestRuleSource(properties.getCatalog().getUrl(), ruleJsonMapper,
+                        properties.getCatalog().authorization()),
                 properties.getCache().getTtl(), metrics);
     }
 

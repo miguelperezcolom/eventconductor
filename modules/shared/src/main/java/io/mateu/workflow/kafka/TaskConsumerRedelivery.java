@@ -48,6 +48,17 @@ public final class TaskConsumerRedelivery {
             "consumeWorkerEventForRuleRuntime-in-0",
             "consumeWorkerEventForFormsEngine-in-0");
 
+    /**
+     * Those that run the tasks: each commits a task when it is done. Kafka's default, after all those of a poll (up to
+     * 500), has a worker that dies run again everything it had finished since.
+     */
+    private static final List<String> WORKER_BINDINGS = List.of(
+            "consumeWorkerEvent-in-0",
+            "consumeWorkerEventForRuleRuntime-in-0");
+
+    /** {@code RECORD} (default), or {@code BATCH} for one commit per poll. */
+    static final String ACK_MODE = "eventconductor.worker.consumer.ack-mode";
+
     static final String KAFKA_CLASS = "org.springframework.kafka.listener.DefaultErrorHandler";
 
     private TaskConsumerRedelivery() {
@@ -70,8 +81,20 @@ public final class TaskConsumerRedelivery {
                         + ".consumer.common-error-handler-bean-name", ERROR_HANDLER);
                 // No binder in-memory retry in front of it: that one ends in a commit.
                 defaults.put("spring.cloud.stream.bindings." + binding + ".consumer.max-attempts", "1");
+                if (WORKER_BINDINGS.contains(binding) && !decided(environment, binding)) {
+                    defaults.put("spring.cloud.stream.kafka.bindings." + binding + ".consumer.ack-mode",
+                            "${" + ACK_MODE + ":RECORD}");
+                }
             }
             sources.addLast(new MapPropertySource(NAME, Map.copyOf(defaults)));
+        }
+
+        /** A batch listener does not start with RECORD, and an application's own default for every binding is kept. */
+        private static boolean decided(ConfigurableEnvironment environment, String binding) {
+            return environment.getProperty("spring.cloud.stream.kafka.default.consumer.ack-mode") != null
+                    || environment.getProperty("spring.cloud.stream.bindings." + binding + ".consumer.batch-mode",
+                            Boolean.class, environment.getProperty("spring.cloud.stream.default.consumer.batch-mode",
+                                    Boolean.class, false));
         }
 
         @Override

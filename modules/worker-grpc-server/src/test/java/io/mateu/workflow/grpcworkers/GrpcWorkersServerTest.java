@@ -21,6 +21,8 @@ import io.mateu.workflow.dtos.events.integration.TaskStatusChanged;
 import io.mateu.workflow.infra.config.HttpWorkersProperties;
 import io.mateu.workflow.infra.config.MessageApiProperties;
 import io.mateu.workflow.infra.out.memory.InMemoryHttpTaskQueue;
+import io.mateu.workflow.worker.grpc.Release;
+import io.mateu.workflow.worker.grpc.Stopping;
 import io.mateu.workflow.worker.grpc.Complete;
 import io.mateu.workflow.worker.grpc.EngineMessage;
 import io.mateu.workflow.worker.grpc.Fail;
@@ -280,6 +282,48 @@ class GrpcWorkersServerTest {
         assertThat(again.getId()).isEqualTo("t1");
         assertThat(again.getDelivery()).isEqualTo(2);
         assertThat(again.getAttempt()).isEqualTo(1);
+    }
+
+    @Test
+    void aWorkerThatSaysItIsStoppingIsGivenNoMoreAndWhatItReleasesGoesToAnotherAtOnce() {
+        enqueue("t1");
+        var leaving = new Worker("secret").hello(2, 60_000); // room for one more: an activation waits
+        await().atMost(Duration.ofSeconds(10)).until(() -> leaving.tasks().size() == 1);
+        assertThat(leaving.call(WorkerMessage.newBuilder().setStopping(Stopping.getDefaultInstance())).getAck().getKind())
+                .isEqualTo("stopping");
+        await().atMost(Duration.ofSeconds(10)).until(() -> waiters.waitingCount() == 0);
+
+        enqueue("t2");
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(10)).until(() -> leaving.tasks().size() == 1);
+        assertThat(leaving.call(WorkerMessage.newBuilder().setRelease(Release.newBuilder().setTaskId("t9")))
+                .getError().getCode()).isEqualTo("INVALID");
+        assertThat(leaving.call(WorkerMessage.newBuilder().setRelease(Release.newBuilder().setTaskId("t1")
+                .setLeaseToken(leaving.tasks().getFirst().getLeaseToken()))).getAck().getKind()).isEqualTo("release");
+
+        var other = new Worker("secret").hello(2, 60_000); // well before the lease of a minute
+        await().atMost(Duration.ofSeconds(20)).until(() -> other.tasks().size() == 2);
+        assertThat(other.tasks()).extracting(io.mateu.workflow.worker.grpc.Task::getId).containsExactlyInAnyOrder("t1", "t2");
+    }
+
+    /** A silent worker may be a lost one: its next tasks wait until it says something. */
+    @Test
+    void aWorkerWhoseLeaseRunsOutInSilenceIsGivenNoMoreUntilItSpeaks() {
+        server.stop();
+        streams = new WorkerStreamService(service, waiters, workers, 3, Duration.ofSeconds(60));
+        server = new GrpcWorkersServer(properties, streams, new GrpcWorkerAuthInterceptor(workers, api));
+        server.start();
+        enqueue("t1");
+        var worker = new Worker("secret").hello(2, 1_000);
+        await().atMost(Duration.ofSeconds(10)).until(() -> worker.tasks().size() == 1);
+        await().pollDelay(Duration.ofSeconds(4)).atMost(Duration.ofSeconds(10)).until(() -> true);
+        assertThat(worker.tasks()).as("not given again to the one that let it run out").hasSize(1);
+
+        var other = new Worker("secret").hello(1, 30_000);
+        await().atMost(Duration.ofSeconds(10)).until(() -> other.tasks().size() == 1);
+        enqueue("t2");
+        assertThat(worker.call(WorkerMessage.newBuilder().setHeartbeat(Heartbeat.newBuilder().setTaskId("t1")
+                .setLeaseToken(worker.tasks().getFirst().getLeaseToken()))).getError().getCode()).isEqualTo("LEASE_LOST");
+        await().atMost(Duration.ofSeconds(10)).until(() -> worker.tasks().size() == 2);
     }
 
     @Test

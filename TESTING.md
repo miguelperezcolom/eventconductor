@@ -141,6 +141,30 @@ Each of these works on its own; the tests are about the pair.
 | `LoopWithTimeoutRouteE2eTest` | Each pass of a loop has its own timeout route. |
 | `LockQueueWithinAProcessE2eTest` | Two branches queued for one lock both go on; a step cancelled in the queue never takes it. |
 | `CompensationAndLockVariantsJpaE2eTest` | The first and the last over JPA and the outbox relay. |
+| `LateWorkOfAFailedProcess…` (memory, SQL, MongoDB) | What is undone late is undone under the process's locks, also when it queued for them with a step it has cancelled since; a worker that never answers does not hold up the next process; nothing is undone in a cancelled process. |
+| `AFailedChildAndItsParent…` (memory, SQL, MongoDB) | A child that undoes itself is started again; a failed child picked up by an operator, by any door, takes its parent along, and is refused, and its log says so, when the parent no longer waits for it. |
+| `AnOperatorStepsInHalfWay…` (memory, SQL, MongoDB) | A group cancelled while it undoes its work undoes each item once; two overlapping locks and a retry from the first do not block each other. |
+
+### Generated cases
+
+`GeneratedCasesE2eTest` (package `generated`) makes definitions up from a seed — sections, `forEach`, children of children, groups, compensations, `processLock` — starts one to three processes of them, and plays a sequence of answers, failures, clock jumps, messages and operators, two of them at once now and then. It checks after every action that nothing done is forgotten or done twice and that one process at a time is inside a lock, and at the end that everything ended, was undone when it had to be, and left no lock behind. What a process undoes counts as being inside the lock it was done under, a `processLock` or a section. It judges by what the worker saw.
+
+The suite plays the same seeds every time: 1,000 in memory, 450 more from 1,000,000,000 on, where most of what there is are children and operators at them, and 30 on H2 with the node restarting, in about a minute. By hand, any others, on any store:
+
+```bash
+# <many> seeds from <first>; generated.restarts: how often the node restarts (0 never, 6 about once in 20 actions)
+mvn -pl modules/workflow-e2e -am test -Dtest='GeneratedCasesE2eTest#asAskedFor' -Dsurefire.failIfNoSpecifiedTests=false \
+    -Dgenerated.store=memory -Dgenerated.first=100000 -Dgenerated.many=10000
+
+# On H2; on PostgreSQL add -Pdb-tests -De2e.database=postgres -De2e.jdbc.url=… -De2e.jdbc.user=… -De2e.jdbc.password=…
+#   -Dgenerated.store=jpa   -Dgenerated.restarts=6
+# On MongoDB (a container is started, or -Dmongo.nodes.uri=mongodb://…)
+#   -Dgenerated.store=mongo -Dgenerated.restarts=6
+```
+
+**It is a net for what nobody thought of, not a proof.** Put back one at a time, about half of the faults its authors had just fixed in the engine go unseen with the seeds of the suite; the tests written by hand see them all. What takes a precise sequence is what it misses: a retry of a compensation cut half way, a restart in the middle of a section, an answer after a cancel. It makes up no message or person's task with a compensation, no permissions, and one node only; and a child only shares a lock with its parent where neither can wait for the other. So a fix gets a test of its own.
+
+A failure prints the seed, the definitions and the sequence, after taking out what it does not need. The same seed gives the same case until the generator changes: write the test of a bug it finds by hand, from what it printed, and do not rely on the seed. `-Dgenerated.reduce=0` skips the reducing, `-Dgenerated.log=DEBUG` shows the engine's log.
 
 ## 3. Timers, messages and scheduled starts (E2E, embedded + memory)
 
@@ -252,6 +276,8 @@ profile and a dedicated CI job.
 | DIST-41 | **`overlap: skip` over Kafka.** A schedule catching up after an outage has one process at a time, though each is created asynchronously. | ✅ `Dist41CronOverlapOverKafkaTest` |
 | DIST-42 | **A date no column can hold** ends its timer in ERROR over PostgreSQL, instead of leaving the process RUNNING. | ✅ `Dist42UnrepresentableDateOverPostgresTest` |
 | — | **MariaDB in its default isolation (REPEATABLE READ), 11.8.** Two pods, 400 processes over 8 lock keys, and steps that start waiting while their message is being kept: none stops for good. | ✅ `MariaDbRepeatableReadTest` |
+| — | **An encryption key missing for a while in Kafka mode.** What arrives for the processes that need it (worker answers, the engine's own events) waits and goes on by itself once it is back; the others go on meanwhile in the same partitions; only a start sealed with it, which has no process yet, goes to `dead-letter`. | ✅ `Dist35SensitiveVariablesOverKafkaTest`, `MissingKeyInKafkaModeTest` |
+| — | **What waits for that key, what must not, and what is lost.** A record whose key no column takes does not stop its partition (`MissingKeyInKafkaModeTest` and its twins for PostgreSQL, MariaDB and Oracle); an answer that does not open though its process does holds nothing: the good answers of its retry, its other branches and its other items count, and its process times out and can be cancelled; a process whose own key is missing past its deadline neither times out nor is asked for its work again, and the scans add no rows; a pod killed with SIGKILL while it keeps a batch, or that loses its partition meanwhile, loses and repeats nothing. | ✅ `Dist43WaitingForAKeyTest` |
 | BENCH | **Sync latency, fast path on/off, 1 and 2 pods** — opt-in (`-Dbench.sync=true`), prints p50/p95/p99. | `SyncLatencyBenchmarkTest` |
 
 Embedded suite (`modules/workflow-e2e`): `ReplyStepE2eTest`/`ReplyStepJpaE2eTest` (REPLY recorded with
@@ -397,6 +423,7 @@ Two of these were written against a hole and are green because the hole was clos
 | HARD-SEAL-02 | **Protection added to the file of a stored definition takes effect** (`ClasspathThenGitImportVersioningTest`), once, with eight engines starting together. |
 | HARD-SEAL-03 | **A label, and a part of a JSON value an error quotes, are masked** wherever they are stored or shown (`MultiInstanceTest`, `SensitiveVariableProtectionTest`, `SensitiveVariablesJpaE2eTest`). |
 | HARD-SEAL-04 | **The bytes of the `outbox` topic**, with sealing on and off, and engines of both settings together (`Dist35SensitiveVariablesOverKafkaTest`, `OutboxRelaySealedEventsTest`). |
+| HARD-CHILD-01 | **Picking a child up is operating the processes that go on with it** (`WhoMayPickUpAChild`, in memory, SQL and MongoDB). Whoever may not operate one of them, at any level, gets the same refusal whatever its state, and nothing moves; by every door, and for a command that names nobody. |
 | HARD-LIM-01..09 | **The ceilings themselves** (`InputLimitsTest`). An identifier at 255 passes and 256 does not — 255 because that is the width of `process_entity.id`, `business_key` and `awaiting_correlation_key`, and an over-long key otherwise fails in the JDBC driver inside the transaction saving a running process rather than in a check with a message. A megabyte in one variable still passes. Nothing sent is not something too big (`null` and empty are silent). And the limit that makes the others mean anything: variables that are each acceptable are refused when they add up past the per-event total, because 500 variables of a megabyte clears every other check and is still half a gigabyte. |
 | HARD-LIM-10..18 | **Where the ceilings are enforced, and what a refusal is** (`UpstreamInputGuardTest`). One chokepoint — `ProcessUpstreamEventUseCase` — measures every event arriving from outside before a handler sees it: creations, messages, worker replies, log lines, injected steps, control requests. Events the engine generates for itself travel the outbox and are not re-judged, so a process that has legitimately grown large is not dead-lettered halfway through by a limit meant for its callers. The assertion that decides where a refusal lands: it is **not** retryable, so the consumer parks it on the dead-letter destination rather than redelivering something that will be exactly this size for ever. |
 
@@ -486,6 +513,7 @@ deployment that knows better supplies its own bean.
 | AUTHZ-TASK-03..05 | **Claiming and completing are refused on their own account**, naming what was missing and what was attempted. Requires-all: one of two held is not enough. A form that requires nothing refuses nobody, exactly as before it could declare anything. *The listing filter is not the boundary* — a task id travels in a URL, a log line, a pasted link — so these check again rather than trusting where the id came from. |
 | AUTHZ-TASK-06 | A task naming a **form that is gone from the catalogue** is not refused here: a form that is not there cannot state a requirement. Nothing is granted by that — the submission path refuses such a task on its own account, and for its own reasons (HARD-SUB-08). |
 | AUTHZ-TASK-07..08 | Off is off here too. And **a completion the form forbids reaches neither the engine nor the row** — checked in the use case rather than in the page, because completion also arrives from the MCP tool, and because the reply is the one thing that cannot be taken back: a USER_TASK step that has been told it is done is done. |
+| AUTHZ-TASK-09 | **What is not shown is not changed either** (`TaskSubmissionDoorsTest`). A task of another namespace, or of a form that asks for a role the caller lacks, cannot be claimed, released, completed, reassigned, edited or deleted by its id, over REST or from any console page — not even by the person who holds it, nor by a task admin of another namespace — and the MCP tools, which change no task, do not show it. |
 | AUTHZ-FORM-01..03 | **A form file may say who its work is for** (`FormAuthorizationTest`). Both halves matter for the import path: the schema is `additionalProperties: false`, so without it knowing these keys a form declaring them would be refused outright; and without the record defaulting them, every form written before today would come back requiring nothing — which is the answer that has to survive. |
 
 ## 9. Process tracing (`ProcessTraceE2eTest`, `RecordProcessTraceServiceTest`, `ProcessTraceTest`)

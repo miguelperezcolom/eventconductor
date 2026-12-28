@@ -3,6 +3,8 @@ package io.mateu.workflow.infra.in.async;
 import io.mateu.workflow.application.out.RuleSource;
 import io.mateu.workflow.application.services.FactCoercer;
 import io.mateu.workflow.application.services.RuleEvaluator;
+import io.mateu.workflow.crypto.AesGcmVariableCodec;
+import io.mateu.workflow.crypto.VariableEncryption;
 import io.mateu.workflow.domain.Assignment;
 import io.mateu.workflow.domain.Rule;
 import io.mateu.workflow.domain.RuleType;
@@ -18,6 +20,7 @@ import org.springframework.util.MimeType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -148,6 +151,65 @@ class RuleTaskKafkaConsumerConfigTest {
         assertThat(bridge.replies().getFirst().status()).isEqualTo(TaskStatus.COMPLETED);
     }
 
+    private static final VariableEncryption KEYS = keys("engine");
+
+    private static VariableEncryption keys(String id) {
+        return new VariableEncryption(new AesGcmVariableCodec(id, Map.of(id, new byte[32])));
+    }
+
+    /** Someone earning over 1000 is approved with a limit of twice that; {@code greeting} reads nothing sensitive. */
+    private static final RuleEvaluator CREDIT = new RuleEvaluator(new RuleSource() {
+        @Override
+        public Optional<Rule> findById(String id) {
+            return findAll().stream().filter(rule -> rule.id().equals(id)).findFirst();
+        }
+
+        @Override
+        public List<Rule> findAll() {
+            return List.of(
+                    new Rule("credit", "credit", null, RuleType.EXPRESSION, 1, 0, List.of(), "income > 1000",
+                            List.of(new Assignment("creditLimit", "income * 2"), new Assignment("income", "income + 1"),
+                                    new Assignment("decision", "'approve'")), null, null, null, null),
+                    new Rule("greeting", "greeting", null, RuleType.EXPRESSION, 1, 0, List.of(), null,
+                            List.of(new Assignment("greeting", "'Hello ' + name")), null, null, null, null));
+        }
+    });
+
+    private static TaskExecutionRequested withIncome(String ruleId, String income) {
+        return new TaskExecutionRequested("task-9", "process-9", "wf-1", "step-1",
+                RuleTaskKafkaConsumerConfig.EVALUATE_RULE_TASK_ID, List.of(new Variable("ruleId", ruleId),
+                new Variable("name", "Ana"), new Variable("income", income)));
+    }
+
+    private static RecordingBridge answers(VariableEncryption encryption, TaskExecutionRequested task) {
+        var bridge = new RecordingBridge(true);
+        new RuleTaskKafkaConsumerConfig(CREDIT, new FactCoercer(), bridge, encryption, List.of("credit*"))
+                .consumeWorkerEventForRuleRuntime().accept(task);
+        return bridge;
+    }
+
+    private static String logLine(RecordingBridge bridge) {
+        return bridge.payloads.stream().filter(TaskLogEmitted.class::isInstance).map(TaskLogEmitted.class::cast)
+                .findFirst().orElseThrow().message();
+    }
+
+    private static Map<String, String> outputs(RecordingBridge bridge) {
+        var outputs = new java.util.LinkedHashMap<String, String>();
+        bridge.replies().getFirst().variables().forEach(v -> outputs.put(v.name(), v.value()));
+        return outputs;
+    }
+
+    /** A worker without keys goes on doing what it could do. */
+    @Test
+    void aRuleThatDoesNotReadTheSensitiveVariableNeedsNoKey() {
+        for (var encryption : List.of(VariableEncryption.DISABLED, keys("another"))) {
+            var bridge = answers(encryption, withIncome("greeting", KEYS.seal("98765")));
+
+            assertThat(bridge.replies().getFirst().status()).isEqualTo(TaskStatus.COMPLETED);
+            assertThat(outputs(bridge)).containsExactly(Map.entry("greeting", "Hello Ana"));
+        }
+    }
+
     @Test
     void ignoresTasksThatAreNotRuleEvaluations() {
         var bridge = new RecordingBridge(true);
@@ -205,5 +267,38 @@ class RuleTaskKafkaConsumerConfigTest {
         public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
             return send(bindingName, data);
         }
+    }
+
+    @Test
+    void aRuleThatReadsAVariableWhoseKeyIsNotHereFailsSayingWhich() {
+        for (var encryption : List.of(VariableEncryption.DISABLED, keys("another"))) {
+            var bridge = answers(encryption, withIncome("credit", KEYS.seal("98765")));
+
+            assertThat(bridge.replies().getFirst().status()).isEqualTo(TaskStatus.ERROR);
+            assertThat(outputs(bridge)).isEmpty();
+            assertThat(logLine(bridge)).contains("'income'", "workflow.encryption.keys.engine").doesNotContain("ec:enc");
+        }
+    }
+
+    /** With the engine's own settings and nothing else, the worker has the keys. */
+    @Test
+    void theWorkerTakesTheKeysFromTheSameSettingsAsTheEngine() {
+        var bridge = new RecordingBridge(true);
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
+                        io.mateu.workflow.crypto.VariableEncryptionAutoConfiguration.class))
+                .withUserConfiguration(RuleTaskKafkaConsumerConfig.class)
+                .withBean(RuleEvaluator.class, () -> CREDIT)
+                .withBean(FactCoercer.class)
+                .withBean(StreamOperations.class, () -> bridge)
+                .withPropertyValues("workflow.mode=kafka",
+                        "workflow.encryption.keys.engine=" + java.util.Base64.getEncoder().encodeToString(new byte[32]),
+                        "eventconductor.worker.encryption.sensitive-variables=creditLimit, other")
+                .run(context -> context.getBean(RuleTaskKafkaConsumerConfig.class).consumeWorkerEventForRuleRuntime()
+                        .accept(withIncome("credit", KEYS.seal("98765"))));
+
+        assertThat(KEYS.open(outputs(bridge).get("creditLimit"))).isEqualTo("197530");
+        assertThat(outputs(bridge).get("creditLimit")).startsWith("ec:enc:v1:engine:");
+        assertThat(outputs(bridge)).containsEntry("decision", "approve");
     }
 }

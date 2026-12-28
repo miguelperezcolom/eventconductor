@@ -181,6 +181,7 @@ class MongoScheduledJobsE2eTest extends AbstractE2eTest {
             "CronStartScheduler", "MongoCronStartScheduler",
             "InMemoryCronStartScheduler", "MongoCronStartScheduler",
             "HttpTaskMaintenance", "only with workflow.workers.http.enabled, in every mode",
+            "WaitingEventsPass", "only in kafka mode, over the outbox table",
             "AnalyticsRollupProjector", "jpa only, documented");
 
     /** Every scheduled job in the engine's classes runs here or says above why not: a new one has to choose. */

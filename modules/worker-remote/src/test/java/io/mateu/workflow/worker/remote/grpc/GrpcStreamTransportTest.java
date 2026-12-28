@@ -58,6 +58,49 @@ class GrpcStreamTransportTest {
     }
 
     @Test
+    void stoppingTellsTheEngineAndGivesBackWhatNobodyReceived() throws Exception {
+        var t = connected();
+        engine.push(FakeGrpcEngine.task("waiting", 1));
+        engine.push(FakeGrpcEngine.task("also", 1));
+        await().atMost(Duration.ofSeconds(10)).until(() -> engine.of(WorkerMessage.KindCase.HELLO).size() == 1
+                && t.buffered() == 2);
+
+        t.deactivate();
+        engine.push(FakeGrpcEngine.task("on-its-way", 1));
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> engine.of(WorkerMessage.KindCase.RELEASE).size() == 3);
+        assertThat(engine.of(WorkerMessage.KindCase.STOPPING)).hasSize(1);
+        assertThat(engine.of(WorkerMessage.KindCase.RELEASE)).extracting(m -> m.getRelease().getTaskId() + " " + m.getRelease().getLeaseToken())
+                .containsExactlyInAnyOrder("waiting lt-waiting", "also lt-also", "on-its-way lt-on-its-way");
+        assertThat(t.receive(TOPICS, 3, LEASE, Duration.ofSeconds(5))).isEmpty();
+    }
+
+    /** What it still runs is answered on another stream when that one breaks, and that one is given no tasks either. */
+    @Test
+    void aStreamOpenedWhileStoppingSaysSo() throws Exception {
+        var t = connected();
+        t.deactivate();
+        engine.hangUp();
+        await().atMost(Duration.ofSeconds(10)).ignoreExceptions().until(() -> t.complete(GrpcStreamTransport.toTask(
+                FakeGrpcEngine.task("running", 1)), List.of()) == ReplyOutcome.ACCEPTED);
+        assertThat(engine.of(WorkerMessage.KindCase.STOPPING)).hasSize(2);
+    }
+
+    /** An engine that does not know the messages refuses them: its tasks wait for their leases, nothing else changes. */
+    @Test
+    void stoppingAgainstAnEarlierEngineChangesNothing() throws Exception {
+        var t = connected();
+        engine.responder = m -> switch (m.getKindCase()) {
+            case STOPPING, RELEASE -> FakeGrpcEngine.error(m, "unknown", "INVALID");
+            default -> FakeGrpcEngine.ack(m);
+        };
+        t.deactivate();
+        var running = GrpcStreamTransport.toTask(FakeGrpcEngine.task("running", 1));
+        assertThatThrownBy(() -> t.release(running)).isInstanceOf(RemoteTransportException.class);
+        assertThat(t.complete(running, List.of())).isEqualTo(ReplyOutcome.ACCEPTED);
+    }
+
+    @Test
     void helloCarriesTheWorkerItsTopicsCreditAndLeaseAndPushedTasksAreHandedOutUpToMax() throws Exception {
         var t = connected();
         var hello = engine.of(WorkerMessage.KindCase.HELLO).getFirst().getHello();

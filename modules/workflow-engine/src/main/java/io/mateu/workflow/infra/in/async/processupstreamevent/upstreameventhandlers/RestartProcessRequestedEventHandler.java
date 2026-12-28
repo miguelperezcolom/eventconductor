@@ -25,6 +25,6 @@ public class RestartProcessRequestedEventHandler implements DomainEventHandler<R
 
     @Override
     public void handle(RestartProcessRequested e) {
-        useCase.handle(new RestartProcessCommand(e.processId()));
+        useCase.handle(new RestartProcessCommand(e.processId(), e.caller()));
     }
 }

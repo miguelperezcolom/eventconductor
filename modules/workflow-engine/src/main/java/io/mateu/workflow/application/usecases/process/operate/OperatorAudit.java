@@ -48,7 +48,11 @@ public class OperatorAudit {
     public static final String COMPLETE_STEP = "complete-step";
     public static final String RETRY_FROM_STEP = "retry-from-step";
     public static final String RETRY_INCIDENT = "retry-incident";
+    public static final String RETRY = "retry";
+    public static final String RESTART = "restart";
+    public static final String RETRY_STEP = "retry-step";
     public static final String MIGRATE = "migrate";
+    public static final String GO_ON_WITH_CHILD = "go-on-with-child";
 
     final LogMessageRepository logMessageRepository;
     final WorkflowMetrics workflowMetrics;

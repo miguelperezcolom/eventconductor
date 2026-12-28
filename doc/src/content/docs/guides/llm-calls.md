@@ -82,7 +82,7 @@ The engine renders `system` and `prompt` from the process as it stands and dispa
 
 With a `responseSchema`, the schema goes into the system prompt with the instruction to answer with one JSON document and nothing else. The answer is parsed — a Markdown code fence around it is tolerated — and validated against the schema (JSON Schema 2020-12). Then `json` in `output` is the parsed document, and `outputVariable` receives it as JSON text.
 
-An answer that is not JSON, or does not validate, fails the step with **`LLM_INVALID_OUTPUT`** and the validation errors in the Errors tab ("…/urgency: must have a maximum value of 5"). It is **retryable**: another sample is often valid, so the step's `retries` apply. If the answer was cut short by `maxTokens`, the reason says so.
+An answer that is not JSON, or does not validate, fails the step with **`LLM_INVALID_OUTPUT`** and the validation errors in the Errors tab ("…/urgency: must have a maximum value of 5"). It is **retryable**: another sample is often valid, so the step's `retries` apply. If the answer was cut short by `maxTokens`, the reason says so: raise it, since each retry is charged. Decimals keep the digits the model wrote (`12.50` stays `12.50`).
 
 A connection with `structured-output: native` also hands the schema to the provider's own structured-output support, which constrains the model as it generates. The schema must then be one the provider accepts (Anthropic and OpenAI want `additionalProperties: false` on every object, for instance); the answer is validated all the same.
 
@@ -93,7 +93,9 @@ A connection with `structured-output: native` also hands the schema to the provi
 | The provider refuses the request: 400, 401, 403, 404, 413, 422… | `LLM_<status>` | **No** — the same request, or the same key, fails the same way; the compensation runs at once |
 | Rate limited, overloaded, server error: 408, 409, 429, 5xx (529) | `LLM_<status>` | Yes, per the step's `retries` |
 | Timeout, connection error | `LLM_IO` | Yes |
-| The answer does not match the `responseSchema` | `LLM_INVALID_OUTPUT` | Yes |
+| The answer does not match the `responseSchema` | `LLM_INVALID_OUTPUT` | Yes — each retry is charged |
+| A text answer was cut at `maxTokens`, or at the model's own limit | `LLM_TRUNCATED` | No: it would be cut, and charged, again |
+| The model or a content filter refused to answer | `LLM_FILTERED` | No: it would be charged again |
 | Unknown connection, no `api-key`, provider not on the classpath, invalid `responseSchema` | `LLM_CONFIG` | No |
 
 The provider SDKs' own retries are switched off: the step's `retries` are the one retry policy, so every attempt shows in the process and in the metrics.

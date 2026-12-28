@@ -8,7 +8,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.CannotAcquireLockException;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -157,7 +156,9 @@ public class JdbcLockService implements LockService {
             log.debug("Lost the first acquire of {}/{} to another process; retrying", lockName, lockKey);
             outcome = acquireInTx(lockName, lockKey, processId, stepExecutionId, enqueue);
             if (outcome == null) {
-                throw new DuplicateKeyException("Lock row " + rowId(lockName, lockKey) + " inserted by another "
+                // Let go and taken again meanwhile; or, in REPEATABLE READ, there and out of this transaction's sight
+                // until it starts over. Nothing is wrong with the event: whoever asked does it again.
+                throw new CannotAcquireLockException("Lock row " + rowId(lockName, lockKey) + " inserted by another "
                         + "process twice while acquiring it");
             }
             return outcome;
@@ -179,6 +180,11 @@ public class JdbcLockService implements LockService {
             return Outcome.BUSY;
         }
         enqueueIfAbsent(lockName, lockKey, processId, stepExecutionId);
+        if (readsFromASnapshot()) {
+            // A release that began before this one queued would not see it, on PostgreSQL not even with FOR UPDATE.
+            // With the lock row changed since, the database refuses that release and it starts over.
+            jdbcTemplate.update("UPDATE process_lock SET holder_process_id = holder_process_id WHERE id = ?", id);
+        }
         return Outcome.ENQUEUED;
     }
 
@@ -204,17 +210,24 @@ public class JdbcLockService implements LockService {
     public List<Grant> releaseAll(String processId) {
         migrateLegacyRowIds();
         return transactionTemplate.execute(status -> {
-            List<String[]> held = jdbcTemplate.query(
-                    "SELECT lock_name, lock_key FROM process_lock WHERE holder_process_id = ?",
-                    (rs, i) -> new String[]{rs.getString(1), EmptyKey.fromColumn(rs.getString(2))}, processId);
             List<Grant> grants = new ArrayList<>();
-            for (String[] lock : held) {
-                releaseInTx(lock[0], lock[1], processId).ifPresent(grants::add);
+            for (var lock : heldBy(processId)) {
+                releaseInTx(lock.lockName(), lock.lockKey(), processId).ifPresent(grants::add);
             }
-            // Drop this process from every queue it was waiting in.
-            jdbcTemplate.update("DELETE FROM process_lock_waiter WHERE process_id = ?", processId);
+            leaveQueues(processId);
             return grants;
         });
+    }
+
+    @Override
+    public List<Held> heldBy(String processId) {
+        return jdbcTemplate.query("SELECT lock_name, lock_key FROM process_lock WHERE holder_process_id = ?",
+                (rs, i) -> new Held(rs.getString(1), EmptyKey.fromColumn(rs.getString(2))), processId);
+    }
+
+    @Override
+    public void leaveQueues(String processId) {
+        jdbcTemplate.update("DELETE FROM process_lock_waiter WHERE process_id = ?", processId);
     }
 
     private Optional<Grant> releaseInTx(String lockName, String lockKey, String processId) {

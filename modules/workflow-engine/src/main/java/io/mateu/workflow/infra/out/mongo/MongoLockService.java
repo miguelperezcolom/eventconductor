@@ -156,8 +156,19 @@ public class MongoLockService implements LockService {
                 return null;
             });
         }
-        mongo.remove(Query.query(Criteria.where("processId").is(processId)), WAITERS);
+        leaveQueues(processId);
         return grants;
+    }
+
+    @Override
+    public List<Held> heldBy(String processId) {
+        return mongo.find(Query.query(Criteria.where("processId").is(processId)), Document.class, HOLDERS).stream()
+                .map(held -> new Held(held.getString("lockName"), held.getString("lockKey"))).toList();
+    }
+
+    @Override
+    public void leaveQueues(String processId) {
+        mongo.remove(Query.query(Criteria.where("processId").is(processId)), WAITERS);
     }
 
     /**

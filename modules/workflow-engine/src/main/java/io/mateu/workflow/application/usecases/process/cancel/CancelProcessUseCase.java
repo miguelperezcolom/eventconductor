@@ -187,8 +187,11 @@ public class CancelProcessUseCase {
         // A cancelled process holds no lock: free every one it holds (a LOCK step's, its definition's
         // processLock) and leave every queue it waits in, admitting the next waiter. Inside this
         // lock, with the cancel, so a wake that fails rolls the cancellation back with it and is
-        // redelivered whole rather than leaving a granted waiter that nobody ever wakes.
-        stepOverProcessUseCase.getObject().releaseLocksOf(process.getId());
+        // redelivered whole rather than leaving a granted waiter that nobody ever wakes. Not when stopping its steps
+        // set what it still has to undo going, where events are handled at once: that took its locks again.
+        if (!stepOverProcessUseCase.getObject().stillNeedsItsLocks(process.getId())) {
+            stepOverProcessUseCase.getObject().releaseLocksOf(process.getId());
+        }
         return new Cancellation(cancelledProcess, cancelledSteps, false, operationId);
     }
 

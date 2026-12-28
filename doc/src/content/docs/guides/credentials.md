@@ -53,7 +53,7 @@ workflow:
 
 Without a master key the store is **disabled**, never in clear: it starts, logs a WARN, lists nothing new, refuses to create, and steps that name a credential fail with `HTTP_CREDENTIAL`. A key of the wrong length stops the application at startup.
 
-With a data source the credentials are kept in the engine's database (tables `workflow_credential` and `workflow_credential_audit`, applied by the module's own migrations with their own history table, `flyway_credentials_history`); without one, in MongoDB when the application has one configured (`workflow.persistence=mongo`: collections `ec_credential`, `ec_credential_audit`, `ec_oauth2_app`, `ec_oauth2_authorization`), else in memory. `workflow.credentials.persistence` forces `jdbc`, `mongo` or `memory`.
+With a data source the credentials are kept in the engine's database (tables `workflow_credential` and `workflow_credential_audit`, applied by the module's own migrations with their own history table, `flyway_credentials_history`); without one, in MongoDB when the application has one configured (`workflow.persistence=mongo`: collections `ec_credential`, `ec_credential_audit`, `ec_credential_lock`, `ec_oauth2_app`, `ec_oauth2_authorization`), else in memory. `workflow.credentials.persistence` forces `jdbc`, `mongo` or `memory`.
 
 ## How a secret is kept
 
@@ -85,7 +85,7 @@ To keep the master key out of the process altogether, implement `CredentialKeyPr
 | `oauth2-client-credentials` | `tokenUri` (https), `scope` | `clientId`, `clientSecret` |
 | `oauth2-authorization-code` | `app`, `scope` (granted) | `refreshToken`, `accessToken` — see [OAuth2 authorization code](#oauth2-authorization-code) |
 
-An `oauth2-client-credentials` token is cached until a minute before it expires. When the token endpoint refuses the client (a 4xx), the credential becomes **`NEEDS_REAUTH`** and steps that name it fail at once until someone rotates it.
+An `oauth2-client-credentials` token is cached until a minute before it expires. When the token endpoint refuses the client (400 or 401), the credential becomes **`NEEDS_REAUTH`** and steps that name it fail at once until someone rotates it. Anything else — a 408, 429 or 5xx, a 403 or 404 of something in between, a page that is not JSON — fails the step with a retryable `HTTP_CREDENTIAL`, and the credential stays as it is.
 
 ## OAuth2 authorization code
 
@@ -162,7 +162,7 @@ Have a refresh token from somewhere else (moving from another tool)? Import it: 
 
 A worker only ever receives the **access token** — as a bearer, through the same in-process resolver or internal endpoint as every other credential — never the refresh token or the client secret. When the access token has less than a minute to live, the engine refreshes it:
 
-- **One refresher.** Within a node, one thread; across nodes, one node — the credential's row is locked (`SELECT … FOR UPDATE`, in a transaction of its own) while it refreshes, and the others then read what it stored. Providers that **rotate refresh tokens** invalidate the old one at each refresh, so two concurrent refreshes would leave one of them holding a dead token; this cannot happen.
+- **One refresher.** Within a node, one thread; across nodes, one node — the credential is locked while it refreshes (its row, `SELECT … FOR UPDATE` in a transaction of its own; on MongoDB a lease in `ec_credential_lock`), and the others then read what it stored. An edit, a rotation or a disable asked meanwhile waits for it: about 10 seconds at most, the longest a token request takes. On MongoDB, when the node that was refreshing has died, it waits for its lease to run out, up to 30 seconds. Providers that **rotate refresh tokens** invalidate the old one at each refresh, so two concurrent refreshes would leave one of them holding a dead token; this cannot happen.
 - **Rotation.** A new refresh token in the answer replaces the old one in the same write.
 - **Transient failures** (unreachable, 5xx, 429): the still-valid access token is used meanwhile; once it has expired the step fails with a retryable `HTTP_CREDENTIAL`.
 - **Permanent failures** (`invalid_grant` — the user revoked the app, the refresh token expired — or `invalid_client`): the credential becomes **`NEEDS_REAUTH`**.

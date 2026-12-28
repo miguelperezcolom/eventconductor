@@ -326,8 +326,8 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
                 completeTaskUseCase.handle(new CompleteTaskCommand(_taskId,
                         state.keySet().stream()
                                 .filter(key -> !"_taskId".equals(key))
-                                .filter(key -> state.get(key) != null)
-                                .map(key -> new Value(key, state.get(key).toString())).toList()));
+                                .map(key -> new Value(key, io.mateu.workflow.application.services.AnswerText.of(state.get(key))))
+                                .toList()));
             } catch (io.mateu.workflow.application.services.FormSubmission.IncompleteSubmissionException
                      | io.mateu.workflow.application.services.FormSubmission.InvalidSubmissionException
                      | io.mateu.workflow.application.services.FormSubmission.OversizedValueException

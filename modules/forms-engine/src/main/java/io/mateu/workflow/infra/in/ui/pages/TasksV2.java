@@ -48,7 +48,6 @@ import org.springframework.cloud.stream.function.StreamOperations;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -323,8 +322,8 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
         return validations;
     }
 
+    // Not one transaction: each change of a task is its own, as on the task's page and over REST.
     @Override
-    @Transactional
     public Object handleAction(String actionId, HttpRequest httpRequest) {
         if (actionId.startsWith(CLAIM)) {
             claim(actionId.substring(CLAIM.length()), httpRequest);
@@ -352,10 +351,10 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
         Map<String, Object> state = httpRequest.getComponentState(Map.class);
         var prefix = taskId + SEPARATOR;
         var values = state.entrySet().stream()
-                .filter(entry -> entry.getKey().startsWith(prefix) && entry.getValue() != null)
+                .filter(entry -> entry.getKey().startsWith(prefix))
                 .map(entry -> new io.mateu.workflow.domain.Value(
                         entry.getKey().substring(prefix.length()),
-                        entry.getValue().toString()))
+                        io.mateu.workflow.application.services.AnswerText.of(entry.getValue())))
                 .toList();
         try {
             completeTaskUseCase.handle(new CompleteTaskCommand(taskId, values), taskCallers.forUser(username));

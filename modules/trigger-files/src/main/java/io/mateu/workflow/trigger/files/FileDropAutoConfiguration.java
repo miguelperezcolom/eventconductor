@@ -26,7 +26,7 @@ public class FileDropAutoConfiguration {
                                         @Value("${" + SchedulerPass.BACKGROUND_PROPERTY + ":true}") boolean background) {
         var poller = new FileDropPoller(properties.getDrops(), inbound::receive);
         if (background) {
-            poller.start();
+            poller.startWhenReady();
         }
         return poller;
     }

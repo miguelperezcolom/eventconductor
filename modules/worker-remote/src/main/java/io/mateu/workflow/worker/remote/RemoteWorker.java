@@ -50,7 +50,7 @@ import java.util.function.BiFunction;
  *       fine; an older one only refuses, and this is what ends the task.</li>
  *   <li><b>Engine down</b>: receiving is retried with exponential back-off and jitter; the worker logs when
  *       it loses and regains the engine, not every attempt.</li>
- *   <li><b>Shutdown</b> ({@link #stop()}): ends its long-poll on the engine (2.51), gives back what arrives
+ *   <li><b>Shutdown</b> ({@link #stop()}): ends its long-poll on the engine (2.51) or tells it to push nothing more, gives back what arrives
  *       after that, lets running tasks finish for up to
  *       {@code shutdownGrace} (still heartbeating them), then interrupts what is left — their leases expire
  *       and the engine hands them to another worker.</li>
@@ -171,10 +171,14 @@ public final class RemoteWorker {
         }
         // The engine is holding our long-poll: end it there, or it may lease a task to a request this worker no
         // longer reads, and that task waits for its lease to expire. The poller gets an empty answer (or what was
-        // leased in the same instant, which it runs) and leaves; interrupting it is the fallback.
+        // leased in the same instant, which it runs) and leaves; interrupting it is the fallback. An engine that pushes
+        // is told even when the poller waits for a free slot: the next task to finish would bring another one.
         try {
-            if (receiving) {
+            var waiting = receiving;
+            if (waiting || transport.pushes()) {
                 transport.deactivate();
+            }
+            if (waiting) {
                 join(pollerThread, Duration.ofSeconds(2));
             }
         } catch (RemoteTransportException | RuntimeException e) {

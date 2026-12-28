@@ -22,7 +22,7 @@ class HttpCallRulesTest {
     void aConnectionOrAnAbsoluteUrlWithReferencedSecretsIsValid() {
         assertThat(HttpCallRules.problems(http("connection", "payments", "method", "post", "path", "/x"), "s")).isEmpty();
         assertThat(HttpCallRules.problems(http("url", "https://a.b/c", "auth",
-                Map.of("type", "bearer", "token", "${secret:PARTNER_TOKEN}"), "retryOn", List.of("5xx", "429")), "s")).isEmpty();
+                Map.of("type", "bearer", "token", "${secret:PARTNER_TOKEN}"), "retryOn", List.of("5xx", "connect", "429")), "s")).isEmpty();
         assertThat(HttpCallRules.problems(http("url", "https://a.b/c", "auth", "partner-key"), "s")).isEmpty();
     }
 

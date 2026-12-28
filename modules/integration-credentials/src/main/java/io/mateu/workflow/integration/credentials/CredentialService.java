@@ -152,7 +152,29 @@ public class CredentialService {
      */
     public Credential update(String name, CredentialChanges changes, String actor) {
         requireEnabled();
-        var stored = stored(name);
+        var edit = repository.locked(name, found -> edited(name, found, changes, actor));
+        if (edit.refusedMove() != null) {
+            log.warn("Refused to change the {} of credential '{}' without its secret, asked by {}", edit.refusedMove(), name, actor);
+            audit(name, "update-refused", actor, edit.refusedMove() + " changed without the secret");
+            throw new CredentialException.Invalid(secretNeeded(edit.before(), edit.refusedMove()));
+        }
+        tokens.invalidate(name);
+        var before = edit.before().hosts();
+        var after = edit.after().hosts();
+        audit(name, "updated", actor, after.equals(before) ? null : "hosts " + before + " → " + after);
+        if (edit.rotated()) {
+            audit(name, "rotated", actor, null);
+        }
+        return edit.after();
+    }
+
+    /** What an update did; {@code refusedMove}: what it would have moved without the secret, and then nothing was done. */
+    private record Edit(Credential before, Credential after, boolean rotated, String refusedMove) {
+    }
+
+    /** Under the credential's lock: a token refreshed since the caller read the credential is not written over. */
+    private Edit edited(String name, java.util.Optional<CredentialRepository.Stored> found, CredentialChanges changes, String actor) {
+        var stored = found.orElseThrow(() -> new CredentialException.NotFound(name));
         var current = stored.credential();
         var hosts = changes == null || changes.hosts() == null ? current.hosts() : hosts(changes.hosts());
         var settings = changes == null || changes.settings() == null ? current.settings()
@@ -165,9 +187,7 @@ public class CredentialService {
         var typed = secrets(current.type(), changes == null ? null : changes.secrets(), false);
         var moved = moved(current, hosts, settings);
         if (moved != null && typed.isEmpty()) {
-            log.warn("Refused to change the {} of credential '{}' without its secret, asked by {}", moved, name, actor);
-            audit(name, "update-refused", actor, moved + " changed without the secret");
-            throw new CredentialException.Invalid(secretNeeded(current, moved));
+            return new Edit(current, current, false, moved);
         }
         var sealed = stored.secrets();
         if (!typed.isEmpty()) {
@@ -182,12 +202,7 @@ public class CredentialService {
                 renewed ? CredentialStatus.ACTIVE : current.status(), renewed ? null : current.statusReason(),
                 current.createdAt(), current.createdBy(), now, actor, current.lastUsedAt());
         repository.update(new CredentialRepository.Stored(updated, sealed));
-        tokens.invalidate(name);
-        audit(name, "updated", actor, hosts.equals(current.hosts()) ? null : "hosts " + current.hosts() + " → " + hosts);
-        if (!typed.isEmpty()) {
-            audit(name, "rotated", actor, null);
-        }
-        return updated;
+        return new Edit(current, updated, !typed.isEmpty(), null);
     }
 
     /** What of where the secret is sent a change alters, or null when it goes where it went (in whatever order they are listed). */
@@ -211,17 +226,17 @@ public class CredentialService {
     /** Replaces the secrets — every secret field of the type — and re-seals them under the active key. */
     public Credential rotate(String name, Map<String, String> secrets, String actor) {
         requireEnabled();
-        var stored = stored(name);
-        var current = stored.credential();
-        var given = secrets(current.type(), secrets, true);
-        checkAuthorizationCode(current.type(), current.settings(), given);
-        var sealed = cipher.seal(name, given);
-        var now = clock.instant();
-        var updated = new Credential(name, current.type(), current.description(), current.hosts(), current.settings(),
-                current.status() == CredentialStatus.NEEDS_REAUTH ? CredentialStatus.ACTIVE : current.status(),
-                current.status() == CredentialStatus.NEEDS_REAUTH ? null : current.statusReason(),
-                current.createdAt(), current.createdBy(), now, actor, current.lastUsedAt());
-        repository.update(new CredentialRepository.Stored(updated, sealed));
+        var updated = repository.locked(name, found -> {
+            var current = found.orElseThrow(() -> new CredentialException.NotFound(name)).credential();
+            var given = secrets(current.type(), secrets, true);
+            checkAuthorizationCode(current.type(), current.settings(), given);
+            var renewed = new Credential(name, current.type(), current.description(), current.hosts(), current.settings(),
+                    current.status() == CredentialStatus.NEEDS_REAUTH ? CredentialStatus.ACTIVE : current.status(),
+                    current.status() == CredentialStatus.NEEDS_REAUTH ? null : current.statusReason(),
+                    current.createdAt(), current.createdBy(), clock.instant(), actor, current.lastUsedAt());
+            repository.update(new CredentialRepository.Stored(renewed, cipher.seal(name, given)));
+            return renewed;
+        });
         tokens.invalidate(name);
         audit(name, "rotated", actor, null);
         log.info("Credential '{}' rotated by {}", name, actor);
@@ -250,7 +265,10 @@ public class CredentialService {
             throw new CredentialException.Conflict("Credential '" + name + "' is used by " + String.join(", ", users)
                     + ": change those definitions first.");
         }
-        repository.delete(name);
+        repository.locked(name, found -> {
+            repository.delete(name);
+            return null;
+        });
         tokens.invalidate(name);
         audit(name, "deleted", actor, null);
         log.info("Credential '{}' deleted by {}", name, actor);
@@ -293,8 +311,8 @@ public class CredentialService {
                     token = tokens.token(name, settings.get("tokenUri"), secrets.get("clientId"),
                             secrets.get("clientSecret"), settings.get("scope"));
                 } catch (CredentialUnavailableException e) {
-                    if ("TOKEN_REFUSED".equals(e.reason())) {
-                        needsReauth(name, e.getMessage());
+                    if ("TOKEN_REFUSED".equals(e.reason()) && !refused(stored, e.getMessage())) {
+                        yield access(name); // changed while the endpoint answered: what it refused is not there any more
                     }
                     throw e;
                 }
@@ -373,12 +391,38 @@ public class CredentialService {
     }
 
     private Credential setStatus(String name, CredentialStatus status, String reason, String actor, String action) {
-        var stored = stored(name);
-        var updated = stored.credential().withStatus(status, reason, clock.instant(), actor);
-        repository.update(new CredentialRepository.Stored(updated, stored.secrets()));
+        var updated = repository.locked(name, found -> {
+            var stored = found.orElseThrow(() -> new CredentialException.NotFound(name));
+            var changed = stored.credential().withStatus(status, reason, clock.instant(), actor);
+            repository.update(new CredentialRepository.Stored(changed, stored.secrets()));
+            return changed;
+        });
         tokens.invalidate(name);
         audit(name, action, actor, reason);
         return updated;
+    }
+
+    /**
+     * Marks {@code used} as needing a person: the token endpoint refused it. Not when the credential is another by
+     * now (rotated, disabled, deleted while the endpoint answered): the refusal says nothing about that one.
+     *
+     * @return whether it was marked
+     */
+    private boolean refused(CredentialRepository.Stored used, String reason) {
+        var name = used.credential().name();
+        boolean marked = repository.locked(name, found -> {
+            var same = found.filter(now -> now.credential().status() == CredentialStatus.ACTIVE
+                    && now.secrets().equals(used.secrets())
+                    && now.credential().settings().equals(used.credential().settings()));
+            same.ifPresent(now -> repository.update(new CredentialRepository.Stored(now.credential()
+                    .withStatus(CredentialStatus.NEEDS_REAUTH, reason, clock.instant(), "system"), now.secrets())));
+            return same.isPresent();
+        });
+        if (marked) {
+            tokens.invalidate(name);
+            audit(name, "needs-reauth", "system", reason);
+        }
+        return marked;
     }
 
     private CredentialRepository.Stored stored(String name) {

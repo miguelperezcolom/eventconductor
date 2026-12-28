@@ -56,6 +56,14 @@ public class KafkaEventSink implements EventSink {
             });
         } catch (PermanentSendFailures.UnreachableTopicException e) {
             throw new TaskFailure("EVENT_DESTINATION", "destination '" + event.destination() + "': " + e.getMessage(), false);
+        } catch (RuntimeException e) {
+            var reason = PermanentSendFailures.reason(e);
+            if (e instanceof TaskFailure || reason == null) {
+                throw e;
+            }
+            // Larger than the topic takes, however often it is sent.
+            throw new TaskFailure("EVENT_REFUSED", "the broker will not take the event for topic '"
+                    + destination.getTopic() + "': " + reason, false);
         }
     }
 }

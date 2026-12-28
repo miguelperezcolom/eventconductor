@@ -57,6 +57,10 @@ public class RetryProcessUseCase {
     final WorkflowMetrics workflowMetrics;
     final ProcessLockService processLockService;
 
+    /** What a child's parent has to do with it being picked up; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.usecases.process.parentnotify.PickUpChildService pickUpChildService;
+
     public void handle(RetryProcessCommand command) {
         // Under the process lock, like every other writer of the process: the status check and the
         // writes that follow it are one unit, so two retries of the same process cannot both revive
@@ -82,7 +86,13 @@ public class RetryProcessUseCase {
         var allExecutions = stepExecutionRepository.findByProcess(process);
         var held = ProcessOperationRules.whyNotRevive(process, allExecutions);
         if (held == null) {
-            held = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process);
+            held = pickUpChildService == null
+                    ? io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process)
+                    : pickUpChildService.whyNot(process, command.caller());
+            if (held != null && pickUpChildService != null) {
+                pickUpChildService.recordRefusal(process, null, io.mateu.workflow.application.usecases.process.operate.OperatorAudit.RETRY,
+                        command.caller(), held);
+            }
         }
         if (held != null) {
             log.warn("Process {} cannot be retried while it is {}: {} — ignoring",
@@ -97,16 +107,25 @@ public class RetryProcessUseCase {
         // re-runs the failed iterations itself; a loop's earlier passes are history.
         var stepExecutions = io.mateu.workflow.domain.services.StepExecutions.current(allExecutions);
         if (allExecutions.stream().anyMatch(step -> step.getStatus() == StepExecutionStatus.REVIEW_REQUIRED)) return;
+        var parentHolds = pickUpChildService == null ? null : pickUpChildService.pickUp(process, command.caller());
+        if (parentHolds != null) {
+            pickUpChildService.recordRefusal(process, null, io.mateu.workflow.application.usecases.process.operate.OperatorAudit.RETRY,
+                    command.caller(), parentHolds);
+            log.warn("Process {} cannot be retried: {} — ignoring", process.getId(), parentHolds);
+            return;
+        }
         // Without a transaction an earlier retry of this cancelled process may have revived its steps and not got
         // to the process: a cancel leaves no step CREATED, so one that is says so, and this retry finishes that one.
         boolean changed = ProcessStatus.CANCELLED.equals(process.getStatus()) && stepExecutions.stream()
                 .anyMatch(stepExecution -> StepExecutionStatus.CREATED.equals(stepExecution.getStatus()));
         var revived = new java.util.ArrayList<io.mateu.workflow.domain.aggregates.StepExecution>();
+        var byStepId = io.mateu.workflow.domain.services.StepGroups.byStepId(stepExecutions);
         for (var stepExecution : stepExecutions) {
             // A failure the flow already handled — a routed timeout, a failure its group recovered from —
             // is not where the process stopped: the flow went on down that route, and reviving the step
-            // would run the path the failure closed beside it.
-            if (revivable.contains(stepExecution.getStatus()) && !ProcessOperationRules.alreadyHandled(stepExecution)) {
+            // would run the path the failure closed beside it. Nor is a compensation whose fallback did its work.
+            if (revivable.contains(stepExecution.getStatus()) && !ProcessOperationRules.alreadyHandled(stepExecution)
+                    && !io.mateu.workflow.domain.services.StepGroups.fallbackCompleted(stepExecution, byStepId)) {
                 stepExecution.updateStatus(StepExecutionStatus.CREATED);
                 revived.add(stepExecution);
                 changed = true;

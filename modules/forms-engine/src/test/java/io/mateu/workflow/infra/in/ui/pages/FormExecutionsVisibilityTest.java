@@ -109,6 +109,30 @@ class FormExecutionsVisibilityTest {
         assertThat(repository.findById("bobs")).get().extracting(FormExecution::userId).isEqualTo("carol");
     }
 
+    /** The record on the admin's screen is from before the task was completed: saving it does not bring that back. */
+    @Test
+    void aCorrectionOfARecordOpenedBeforeTheTaskWasClosedDoesNotOpenItAgain() {
+        var store = new FormExecutions.VisibleTasks(repository, inbox, ADMIN);
+        var onScreen = store.findById("bobs").orElseThrow();
+        store.save(onScreen.withPriority(80));
+        assertThat(repository.findById("bobs").orElseThrow().priority()).isEqualTo(80);
+        repository.update("bobs", task -> task.withStatus(FormExecutionStatus.COMPLETED)
+                .withValues(List.of(new Value("decision", "APPROVE"))));
+
+        assertThatThrownBy(() -> store.save(onScreen.withPriority(90)))
+                .isInstanceOf(io.mateu.uidl.UserFacingException.class).hasMessageContaining("closed");
+
+        var after = repository.findById("bobs").orElseThrow();
+        assertThat(after.status()).isEqualTo(FormExecutionStatus.COMPLETED);
+        assertThat(after.values()).containsExactly(new Value("decision", "APPROVE"));
+        // Opened again, the closed record can be corrected, and stays closed.
+        store.save(store.findById("bobs").orElseThrow().withPriority(90));
+        assertThat(repository.findById("bobs").orElseThrow()).satisfies(task -> {
+            assertThat(task.priority()).isEqualTo(90);
+            assertThat(task.status()).isEqualTo(FormExecutionStatus.COMPLETED);
+        });
+    }
+
     @Test
     void editAndDeleteAreOfferedToATaskAdminOnly() {
         var candidate = new TaskCallers(() -> new AuthorizationContext("carol", List.of(), List.of("finance")),

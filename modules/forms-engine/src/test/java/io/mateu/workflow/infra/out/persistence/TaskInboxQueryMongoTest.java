@@ -62,6 +62,27 @@ class TaskInboxQueryMongoTest extends TaskInboxQueryContract {
     }
 
     @Override
+    void inATransaction(Runnable work) {
+        work.run();
+    }
+
+    @Override
+    void inAPersistenceContext(Runnable work) {
+        work.run();
+    }
+
+    private static void keys(MongoFormExecutionRepository store, io.mateu.workflow.crypto.VariableEncryption keys) {
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(store, "encryption", new Object[] {keys});
+    }
+
+    private static io.mateu.workflow.domain.FormExecution task(String id) {
+        return io.mateu.workflow.domain.FormExecution.builder().id(id).formId("approve")
+                .status(io.mateu.workflow.domain.FormExecutionStatus.ASSIGNED)
+                .variables(List.of(new io.mateu.workflow.domain.Variable("card", "4111111111111111")))
+                .values(List.of(new io.mateu.workflow.domain.Value("note", "my own words"))).build();
+    }
+
+    @Override
     DataSource newDatabase() {
         return null;
     }

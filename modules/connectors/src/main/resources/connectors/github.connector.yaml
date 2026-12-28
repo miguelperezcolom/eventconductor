@@ -36,6 +36,9 @@ operations:
     output:
       issueNumber: { type: integer, from: "body.number" }
       issueUrl: { type: string, from: "body.html_url" }
+    # Not idempotent (GitHub has no idempotency key): after a 5xx or a lost answer the issue may be open, so it is not
+    # opened again blindly. A rate limit was refused: retried.
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429 || (status == 403 && headers['x-ratelimit-remaining'] == '0')", retryable: true }
       repository_not_found: { when: "status == 404" }
@@ -57,6 +60,8 @@ operations:
     successStatus: [201]
     output:
       commentUrl: { type: string, from: "body.html_url" }
+    # As issues.create: the comment may be there.
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429 || (status == 403 && headers['x-ratelimit-remaining'] == '0')", retryable: true }
       issue_not_found: { when: "status == 404" }
@@ -107,6 +112,8 @@ operations:
       inputs: { type: object, description: "The workflow_dispatch inputs (at most 25)" }
     body: { ref: "${ref}", inputs: "${inputs}" }
     successStatus: [204]
+    # As issues.create: the workflow may be running.
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429 || (status == 403 && headers['x-ratelimit-remaining'] == '0')", retryable: true }
       workflow_not_found: { when: "status == 404" }

@@ -45,7 +45,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.outbox.purge-batch-size` | int | `1000` | Rows deleted per statement. Bounded so the delete never holds a lock long enough to matter to the relays sharing that database |
 | `workflow.outbox.purge-interval` | ISO-8601 duration | `PT1M` | How often a purge pass runs |
 | `workflow.outbox.purge-max-batches-per-pass` | int | `20` | Batches one pass may delete. Caps how much a pod that has been down while the table grew can do in one go, so catching up happens over several passes instead of one sweep competing with the engine |
-| `workflow.metrics.gauge-ttl` | duration | `PT30S` | How long the two counting gauges (`eventconductor.process.running`, `eventconductor.outbox.pending`) may reuse their last value. Both answer with a `count(*)` against the engine's own database, and counting running processes walks one index entry per running process — the very number being reported — so without this the cost of observing the system grows with the system, once per pod per scrape. `PT0S` restores a query on every scrape |
+| `workflow.metrics.gauge-ttl` | duration | `PT30S` | How long the counting gauges (`eventconductor.process.running`, `eventconductor.outbox.pending`, `eventconductor.outbox.waiting.for.key` and its age) may reuse their last value. They answer with a `count(*)` against the engine's own database, and counting running processes walks one index entry per running process — the very number being reported — so without this the cost of observing the system grows with the system, once per pod per scrape. `PT0S` restores a query on every scrape |
 | `workflow.message-api.api-key` | string | — | API key required in the `X-Api-Key` header of the engine's REST API (`/workflow/api/**`: processes, messages, events, triggers, schedules, sync invocations). See [HTTP security](#http-security) for what happens when it is blank |
 | `workflow.message-api.allow-anonymous` | boolean | `false` | Accept requests without credentials when no `api-key` is set and no Spring Security filter chain protects the application — for the REST API (since 2.27.0), for the admin UI, MCP and rule-read endpoints (since 2.28.0; see [HTTP security](#http-security)), and for unsigned git-import webhooks with no `webhook-secret` (since 2.28.0). Turn it on only for an isolated or development deployment |
 | `workflow.rest.max-body-bytes` | bytes | `16777216` (16 MiB) | Request bodies larger than this are cut off unread on `/workflow/api/*` and the git webhooks (`/workflow/webhooks/*`, `/forms/webhooks/*`, `/rules/webhooks/*` — also in the standalone forms and rules apps). Far above the engine's own input limits on purpose: those answer with a message naming the field; this only stops a body too large to read |
@@ -111,6 +111,8 @@ description: Complete reference for all EventConductor configuration properties.
 | `rules.persistence` | `jpa` \| `mongo` \| `memory` | `memory` | Rule catalog persistence mode |
 | `rules.source` | `local` \| `classpath` \| `rest` \| `grpc` | `local` | Where the rule runtime reads rules from |
 | `rules.catalog.url` | URL | — | Catalog base URL for `rules.source=rest` |
+| `rules.catalog.username`<br/>`rules.catalog.password` | string | — | User and password (HTTP Basic) for `rules.source=rest`, when the catalog asks for them |
+| `rules.catalog.token` | string | — | Bearer token for `rules.source=rest`, instead of a user and password |
 | `rules.catalog.grpc-target` | `host:port` | — | Catalog gRPC target for `rules.source=grpc` |
 | `rules.cache.ttl` | ISO-8601 duration | `PT5M` | Remote rule cache TTL (`PT0S` = never expires) |
 | `rules.kafka-refresh` | `true` \| `false` | `false` | Refresh the rule cache from `RulePublished`/`RuleDeleted` events |
@@ -301,6 +303,10 @@ Every engine ships its schema as Flyway migrations and applies them itself, **fo
 | **Oracle** 19c+ | `db/vendor/oracle/<engine>` (since 2.53) | contract tests + the whole JPA end-to-end suite, on Oracle Database 23ai Free | Needs the `DBMS_LOCK` grant — see [below](#oracle). |
 | MySQL | refused | — | Its `CREATE INDEX` has no `IF NOT EXISTS`. Use MariaDB, or set `*.schema.enabled=false` and own the schema. |
 
+**Every database needs `READ COMMITTED` transactions.** It is the default of PostgreSQL, Oracle and H2, but not of MariaDB, and the standalone apps set it. In `REPEATABLE READ` or `SERIALIZABLE` a transaction does not see what others have stored since it began: work is refused and repeated, and a process can stop for good. An engine that applies its own schema warns at startup when its transactions have another isolation. Set `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED` if your server or your connection pool changes the default.
+
+**If you embed the engine in a web application, set `spring.jpa.open-in-view=false`**, as the orchestrator app does. With Spring's default (`true`) a request keeps its database connection until it has answered, also while it waits for Kafka, so a burst of requests can leave the engine's consumers and relay without one.
+
 **PostgreSQL** (default in examples):
 
 ```properties
@@ -434,7 +440,7 @@ Keys for the variables a definition declares in `sensitiveVariables`; see [Sensi
 |---|---|---|---|
 | `workflow.encryption.keys.<id>` | base64 string | — (off) | An AES-256 key: the base64 of 32 bytes (`openssl rand -base64 32`). Several for rotation — every configured key opens what it sealed. Without any, a definition declaring `sensitiveVariables` is refused, and an engine whose store holds one does not start |
 | `workflow.encryption.active-key` | string | the only key | The key new values are sealed with; required when several are configured |
-| `workflow.encryption.seal-outbox-topic` | boolean | `false` | Kafka mode: seal the sensitive variables of the events the engine publishes on its own topics. Set it to `true` once every engine runs 2.60.0 or later: earlier ones cannot read them. Before going back to an earlier version, turn it off and let the topic drain |
+| `workflow.encryption.seal-outbox-topic` | boolean | `false` | Kafka mode: seal the sensitive variables of the events the engine publishes on its own topics. Set it to `true` once every engine runs 2.60.0 or later: earlier ones cannot read them. Before going back to an earlier version, turn it off and [let the topic drain](/guides/sensitive-data-and-encryption/#upgrading-a-kafka-deployment) |
 | `workflow.security.sensitive.reveal-roles` | list | — (nobody) | Roles that may reveal a sensitive variable's value (REST, MCP, console); every reveal is audited in the process log |
 | `eventconductor.worker.encryption.enabled` | boolean | `true` | In a worker with keys: open sealed inputs before binding, re-seal the outputs named like them |
 | `eventconductor.worker.encryption.sensitive-variables` | list | — | In a worker: output names (or globs) to seal even when no input of that name came sealed |
@@ -627,7 +633,7 @@ Read by the `webhook-gateway` module (`webhook-gateway-standalone-app`, or any a
 | `workflow.webhooks.engine.api-key` | — | Its `X-Api-Key`, when the message API requires one. |
 | `workflow.webhooks.engine.timeout` | `PT10S` | How long a hand-over to the engine may take. |
 | `workflow.webhooks.kafka.bootstrap-servers` | — | Brokers, for the `kafka` transport; empty means `spring.cloud.stream.kafka.binder.brokers`, else `spring.kafka.bootstrap-servers`. |
-| `workflow.webhooks.kafka.send-timeout` | `PT10S` | How long a send may take before the webhook is answered with an error. |
+| `workflow.webhooks.kafka.send-timeout` | `PT10S` | How long a send may take before the webhook is answered with an error (`502`), Kafka being down included: the producer's `max.block.ms` is never longer. |
 | `workflow.webhooks.kafka.properties.<key>` | — | Kafka client properties for the gateway's producer only (e.g. `sasl.jaas.config`). Override `spring.kafka.*` and the binder's `configuration`, never the brokers, byte-array serializers, `acks=all` or idempotence. See [Kafka client security](#kafka-client-security-sasl-tls). |
 | `workflow.webhooks.endpoints.<name>.provider` | `generic` | `github` or `generic`. `<name>` is the last path segment of the endpoint's URL. |
 | `workflow.webhooks.endpoints.<name>.destination` | — | The logical destination the event is published on (never a topic). |
@@ -821,8 +827,8 @@ Also kept in MongoDB in this mode:
   and several nodes share the queue (every change is a compare-and-set).
 - **Polling triggers' state** (`ec_poll_state`, `ec_poll_seen`) when `workflow.poll.persistence` is `auto`
   (the default) or `mongo`: cursors survive a restart and one node runs each poll.
-- **Credentials and OAuth2 apps** (`ec_credential`, `ec_credential_audit`, `ec_oauth2_app`,
-  `ec_oauth2_authorization`) when the application has no data source, or with
+- **Credentials and OAuth2 apps** (`ec_credential`, `ec_credential_audit`, `ec_credential_lock`,
+  `ec_oauth2_app`, `ec_oauth2_authorization`) when the application has no data source, or with
   `workflow.credentials.persistence=mongo`; the secrets sealed as in every store.
 - **Forms and rules**, with their own properties: `forms.persistence=mongo` (`ec_form`, `ec_form_execution`) and
   `rules.persistence=mongo` (`ec_rule`). These can be on `mongo` whatever `workflow.persistence` is, as long as
@@ -957,7 +963,7 @@ The engine names this error handler on every one of its consumer bindings (`cons
 | `workflow.consumer.retry.max-attempts` | `0` | `0` = no limit. A positive value bounds the deliveries of one record, after which it is parked on `dead-letter` (never discarded) — for operators who prefer a dead letter to a partition stalled behind a failure that will not clear |
 | `workflow.consumer.retry.warn-after` | `10` | A record still failing after this many attempts is logged at WARN, and again every this many attempts |
 
-Each redelivery is counted in `eventconductor.events.redelivered` (tags `topic`, `cause`) — see [Observability](/reference/observability/). The same behaviour, with the same properties under `eventconductor.worker.consumer.retry.*`, applies to every consumer that answers tasks — `consumeWorkerEvent-in-0` (`worker-kafka`, the standalone, HTTP and LLM workers), `consumeWorkerEventForRuleRuntime-in-0` (rule runtime) and `consumeWorkerEventForFormsEngine-in-0` (forms engine), whose handler `eventconductorWorkerErrorHandler` comes from the `shared` module: a task whose reply the broker refused is redelivered rather than committed unanswered, counted in `eventconductor.worker.tasks.redelivered`. The projector's consumer uses `projector.consumer.retry.*`. The inbound domain-event consumer keeps its own fixed back-off (`workflow.events.consumer.retry-backoff`), also unlimited.
+Each redelivery is counted in `eventconductor.events.redelivered` (tags `topic`, `cause`) — see [Observability](/reference/observability/). The same behaviour, with the same properties under `eventconductor.worker.consumer.retry.*`, applies to every consumer that answers tasks — `consumeWorkerEvent-in-0` (`worker-kafka`, the standalone, HTTP and LLM workers), `consumeWorkerEventForRuleRuntime-in-0` (rule runtime) and `consumeWorkerEventForFormsEngine-in-0` (forms engine), whose handler `eventconductorWorkerErrorHandler` comes from the `shared` module: a task whose reply the broker refused is redelivered rather than committed unanswered, counted in `eventconductor.worker.tasks.redelivered`. `eventconductor.worker.consumer.ack-mode` (default `RECORD`) is when the first two commit: after each task, so a worker that dies repeats at most the one each consumer thread had in hand, or with `BATCH` once per poll (up to 500 tasks), as up to 2.60.0. For one binding only, set `spring.cloud.stream.kafka.bindings.<binding>.consumer.ack-mode`; a binding in `batch-mode` is left alone. The projector's consumer uses `projector.consumer.retry.*`. The inbound domain-event consumer keeps its own fixed back-off (`workflow.events.consumer.retry-backoff`), also unlimited.
 
 ### Topics that cannot be written to
 

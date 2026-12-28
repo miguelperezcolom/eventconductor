@@ -49,7 +49,7 @@ operations:
       status: { type: string, from: "body.status", description: "queued, accepted, scheduled…" }
     # Not idempotent: after a 5xx or a lost answer the SMS may be on its way, so it is not retried blindly (it
     # becomes an incident to look at). A 429 was refused before anything was sent: retried.
-    retryOn: []
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       invalid_recipient: { when: "status == 400 && (body.code == 21211 || body.code == 21614 || body.code == 21408)" }
@@ -83,7 +83,7 @@ operations:
       messageSid: { type: string, from: "body.sid" }
       status: { type: string, from: "body.status" }
     # As messages.sendSms: not idempotent, not retried blindly; a 429 is.
-    retryOn: []
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       invalid_recipient: { when: "status == 400 && (body.code == 21211 || body.code == 21614 || body.code == 63024)" }

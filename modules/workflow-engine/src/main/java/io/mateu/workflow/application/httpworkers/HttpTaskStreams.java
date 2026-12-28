@@ -152,6 +152,18 @@ public class HttpTaskStreams {
         }
     }
 
+    /**
+     * The worker is stopping: its streams on this node end now. Until the next ping they would not notice that it
+     * hung up, and a task pushed meanwhile would wait for its lease.
+     */
+    public void deactivate(String workerId) {
+        for (var stream : streams) {
+            if (stream.workerId.equals(workerId)) {
+                stream.close();
+            }
+        }
+    }
+
     private void answered(String taskId) {
         for (var stream : streams) {
             stream.answered(taskId);

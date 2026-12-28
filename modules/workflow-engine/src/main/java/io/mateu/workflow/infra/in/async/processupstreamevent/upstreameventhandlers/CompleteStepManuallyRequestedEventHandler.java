@@ -26,6 +26,6 @@ public class CompleteStepManuallyRequestedEventHandler implements DomainEventHan
 
     @Override
     public void handle(CompleteStepManuallyRequested e) {
-        useCase.handle(new CompleteStepManuallyCommand(e.processId(), e.stepExecutionId(), OperationVariables.toDomain(e.outputVariables()), e.reason(), e.requestedBy()));
+        useCase.handle(new CompleteStepManuallyCommand(e.processId(), e.stepExecutionId(), OperationVariables.toDomain(e.outputVariables()), e.reason(), e.requestedBy(), e.caller()));
     }
 }

@@ -51,4 +51,16 @@ class InMemoryFormExecutionRepositoryTest {
         String returned = repo.save(fe("fe-42"));
         assertThat(returned).isEqualTo("fe-42");
     }
+
+    /** In Kafka mode the engine sends sensitive variables sealed: with the key, the form shows them here too. */
+    @Test
+    void aVariableTheEngineSentSealedIsOpened() {
+        var keys = new io.mateu.workflow.crypto.VariableEncryption(
+                new io.mateu.workflow.crypto.AesGcmVariableCodec("k", java.util.Map.of("k", new byte[32])));
+        repo.encryption(keys);
+        repo.create(fe("sealed").withVariables(List.of(
+                new io.mateu.workflow.domain.Variable("card", keys.seal("4111")))));
+
+        assertThat(repo.findById("sealed").orElseThrow().variables().getFirst().value()).isEqualTo("4111");
+    }
 }

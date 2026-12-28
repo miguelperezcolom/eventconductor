@@ -1,6 +1,7 @@
 package io.mateu.workflow.infra.in.ui;
 
 import io.mateu.uidl.UserFacingException;
+import io.mateu.workflow.application.services.ProcessOperationsService.ProcessStateConflictException;
 import io.mateu.workflow.security.FlowAuthorizationDeniedException;
 
 /**
@@ -13,6 +14,9 @@ public final class ConsoleRefusals {
 
     public static final String TITLE = "Not allowed";
 
+    /** Of what the caller may do, and the process is not in a state for. */
+    public static final String NOT_NOW = "Not possible now";
+
     private ConsoleRefusals() {
     }
 
@@ -22,6 +26,15 @@ public final class ConsoleRefusals {
             check.run();
         } catch (FlowAuthorizationDeniedException e) {
             throw new UserFacingException(TITLE, e.getMessage(), e);
+        }
+    }
+
+    /** {@link #shown}, for a check of whether a command applies to the process: that refusal is told with its reason too. */
+    public static void shownWhyNot(Runnable check) {
+        try {
+            shown(check);
+        } catch (ProcessStateConflictException e) {
+            throw new UserFacingException(NOT_NOW, e.getMessage(), e);
         }
     }
 

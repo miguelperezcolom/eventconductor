@@ -47,6 +47,9 @@ operations:
     output:
       issueKey: { type: string, from: "body.key", description: "e.g. OPS-123" }
       issueId: { type: string, from: "body.id" }
+    # Not idempotent (Jira has no idempotency key): after a 5xx or a lost answer the issue may exist, so it is not
+    # created again blindly. A 429 was refused: retried.
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       invalid_issue: { when: "status == 400" }
@@ -91,6 +94,8 @@ operations:
     successStatus: [201]
     output:
       commentId: { type: string, from: "body.id" }
+    # As issues.create: the comment may be there.
+    retryOn: [connect]
     errors:
       rate_limited: { when: "status == 429", retryable: true }
       issue_not_found: { when: "status == 404" }

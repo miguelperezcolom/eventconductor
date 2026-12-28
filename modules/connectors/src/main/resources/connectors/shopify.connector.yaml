@@ -170,7 +170,7 @@ operations:
       lastCharacters: { type: string, from: "body.data.giftCardCreate.giftCard.lastCharacters" }
     # Not idempotent: a 5xx or a lost answer may have issued the card, so it is not retried blindly (an incident
     # to look at — a second card is money). A throttled call issued nothing: retried.
-    retryOn: []
+    retryOn: [connect]
     errors:
       throttled: { when: "status == 429 || (status == 200 && body.errors != null && body.errors[0].extensions.code == 'THROTTLED')", retryable: true }
       invalid_query: { when: "status == 200 && body.errors != null" }

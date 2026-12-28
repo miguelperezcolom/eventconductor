@@ -33,7 +33,7 @@ import org.springframework.messaging.Message;
  *
  * <p><b>Commit semantics — at least once.</b> The consumer is imperative: the handler runs and its
  * reply is published (synchronously, see {@code WorkerReply}) on the listener thread, <em>before</em>
- * the consumer returns, and the binder commits the record's offset only after it returns. A crash
+ * the consumer returns, and the record's offset is committed as soon as it returns, before the next task of the same poll. A crash
  * anywhere before the reply is published leaves the offset uncommitted, so the task is redelivered
  * (handlers must be idempotent). A reply the broker refuses surfaces as an exception, and the
  * container's error handler ({@link io.mateu.workflow.kafka.TaskConsumerRedelivery}, from {@code shared}) redelivers the task with exponential

@@ -83,6 +83,10 @@ public class CompleteStepManuallyUseCase {
     // A provider: cancelling a child reaches back into the step pipeline, as CancelChildProcessService does.
     final ObjectProvider<CancelProcessUseCase> cancelProcessUseCase;
 
+    /** What a child's parent has to do with it being picked up; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.usecases.process.parentnotify.PickUpChildService pickUpChildService;
+
     public void handle(CompleteStepManuallyCommand command) {
         var completedProcessStep = new AtomicReference<StepExecution>();
         ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(),
@@ -143,18 +147,23 @@ public class CompleteStepManuallyUseCase {
             return null;
         }
 
+        // Reopen a failed process before its step is completed — the status pipeline the completion
+        // drives would otherwise keep ERROR (it is sticky there) and hold the successors.
+        var reopens = ProcessOperationRules.reopensTheProcess(process, target, steps);
+        var parentHolds = pickUpChildService == null || !reopens ? null : pickUpChildService.pickUp(process, command.caller());
+        if (parentHolds != null) {
+            audit.refused(process.getId(), target.id(), OperatorAudit.COMPLETE_STEP, command.requestedBy(),
+                    command.reason(), "step " + target.getStepId() + " of a " + process.getStatus() + " process: "
+                            + pickUpChildService.forTheLog(process, parentHolds));
+            return null;
+        }
+
         var wasStatus = target.getStatus();
         if (wasStatus.isInFlightAtAWorker()) {
             downstreamEventPublisher.publish(target.cancellation(), target.topic());
         }
 
-        // Reopen a failed process before its step is completed — the status pipeline the completion
-        // drives would otherwise keep ERROR (it is sticky there) and hold the successors.
-        var otherFailures = io.mateu.workflow.domain.services.StepExecutions.current(steps).stream()
-                .filter(se -> !se.getId().equals(target.getId()))
-                .anyMatch(ProcessOperationRules::holdsTheFlow);
         var updated = process;
-        var reopens = ProcessStatus.ERROR.equals(process.getStatus()) && !otherFailures && !target.isIteration();
         if (reopens) {
             updated = process.withStatus(ProcessStatus.RUNNING).withFinished(null);
             // It gave its locks up when it failed: before anything else, the ones what follows needs.

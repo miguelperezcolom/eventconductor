@@ -1,5 +1,10 @@
 package io.mateu.workflow.infra.security;
 
+import io.mateu.workflow.dtos.events.integration.RetryStepExecutionRequested;
+import io.mateu.workflow.dtos.events.integration.RetryProcessRequested;
+import io.mateu.workflow.dtos.events.integration.RetryFromStepRequested;
+import io.mateu.workflow.dtos.events.integration.RestartProcessRequested;
+import io.mateu.workflow.dtos.events.integration.CompleteStepManuallyRequested;
 import io.mateu.workflow.application.out.DeadLetterPublisher;
 import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.dtos.Variable;
@@ -136,5 +141,23 @@ class InboundAuthenticityTest {
         assertThat(((ProcessCreationRequested) InboundAuthenticity.as(creation, service, false)).onBehalfOf()).isNull();
         assertThat(((ProcessCreationRequested) InboundAuthenticity.as(creation, Initiator.SYSTEM, true)).onBehalfOf())
                 .isEqualTo(ana);
+    }
+
+    /** Who asks to pick a process up is the engine's word; any other producer asks for it itself. */
+    @Test
+    void whoAskedForAnOperationIsTheProducerUnlessTheEngineSaysSo() {
+        var ceo = new AuthorizationContext("ceo", List.of(), List.of("admin"));
+        List<DomainEvent> claimed = List.of(new RetryProcessRequested("p1", ceo), new RestartProcessRequested("p1", ceo),
+                new RetryStepExecutionRequested("s1", "p1", ceo),
+                new CompleteStepManuallyRequested("p1", "s1", List.of(), "by phone", "ceo", ceo),
+                new RetryFromStepRequested("p1", "pay", "again", "ceo", ceo));
+        var check = check(SecurityContextProperties.Mode.ENFORCE);
+
+        var billings = check.admit(claimed, claimed.stream().map(e -> sign(BILLING, "billing", e, null)).toList(), "upstream");
+        assertThat(billings).hasSize(5).extracting("caller")
+                .containsOnly(new AuthorizationContext("producer:billing", List.of(), List.of()));
+
+        var engines = check.admit(claimed, claimed.stream().map(e -> sign(ENGINE, "engine", e, null)).toList(), "upstream");
+        assertThat(engines).isEqualTo(claimed);
     }
 }

@@ -246,7 +246,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     public Object retry(List<ProcessRow> selectedRows) {
         // Requested, not performed here — the process belongs to the pod holding its
         // partition, and this is whichever pod served the click.
-        return onAllowed(selectedRows, "retry", RetryProcessRequested::new);
+        return onAllowed(selectedRows, "retry", id -> new RetryProcessRequested(id, asking(id)));
     }
 
     /**
@@ -256,7 +256,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     @ListToolbarButton(rowsSelectedRequired = true, confirmationRequired = true)
     @Label("Restart from the beginning")
     public Object restart(List<ProcessRow> selectedRows) {
-        return onAllowed(selectedRows, "restart", RestartProcessRequested::new);
+        return onAllowed(selectedRows, "restart", id -> new RestartProcessRequested(id, asking(id)));
     }
 
     /**
@@ -278,6 +278,12 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
         return onAllowed(selectedRows, "cancel", id -> new ProcessCancellationRequested(null, id));
     }
 
+    /** Who is at the console, as the request carries them. */
+    private io.mateu.workflow.security.AuthorizationContext asking(String processId) {
+        var gate = operations == null ? null : operations.getIfAvailable();
+        return gate == null || callerResolver == null ? null : gate.asking(processId, callerResolver.current());
+    }
+
     /**
      * Asks for {@code command} on each selected process the caller may operate on. A row that is refused does not
      * hold the others back.
@@ -289,11 +295,18 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
         var gate = operations == null ? null : operations.getIfAvailable();
         var caller = gate == null ? null : callerResolver.current();
         var refused = new java.util.ArrayList<String>();
+        var notNow = new java.util.ArrayList<String>();
         selectedRows.forEach(row -> {
             try {
                 if (gate != null) {
                     gate.authorizeCommand(row.id(), operation, caller);
+                    if (!"cancel".equals(operation)) {
+                        gate.refusePickUpNotApplied(row.id(), null, operation, caller);
+                    }
                 }
+            } catch (io.mateu.workflow.application.services.ProcessOperationsService.ProcessStateConflictException e) {
+                notNow.add(e.getMessage());
+                return;
             } catch (io.mateu.workflow.security.FlowAuthorizationDeniedException
                      | io.mateu.workflow.application.services.ProcessOperationsService.ProcessNotFoundException e) {
                 refused.add(e.getMessage());
@@ -301,13 +314,21 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
             }
             commandDispatcher.dispatch(command.apply(row.id()));
         });
-        if (refused.isEmpty()) {
+        if (refused.isEmpty() && notNow.isEmpty()) {
             return null;
+        }
+        var text = new java.util.ArrayList<String>();
+        if (!refused.isEmpty()) {
+            text.add("Not allowed to " + operation + " " + refused.size() + " of " + selectedRows.size()
+                    + " selected process(es). " + refused.getFirst());
+        }
+        if (!notNow.isEmpty()) {
+            text.add("Not possible now to " + operation + " " + notNow.size() + " of " + selectedRows.size()
+                    + " selected process(es). " + notNow.getFirst());
         }
         return io.mateu.uidl.data.Message.builder()
                 .variant(io.mateu.uidl.data.NotificationVariant.error)
-                .text("Not allowed to " + operation + " " + refused.size() + " of " + selectedRows.size()
-                        + " selected process(es). " + refused.getFirst())
+                .text(String.join(" ", text))
                 .build();
     }
 

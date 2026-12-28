@@ -8,6 +8,7 @@ import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.Variable;
 import io.mateu.workflow.domain.services.HttpRequestRenderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -44,6 +45,82 @@ class GeneratedConnectorRoundTripTest {
         var connector = generateAndLoad(spec, null);
         assertThat(registry.findLatest(connector.id())).contains(connector);
         assertThat(registry.failures()).isEmpty();
+    }
+
+    /** Generates, loads and expands {@code operation} of a one-path document, and renders its request with v = 7. */
+    private com.fasterxml.jackson.databind.JsonNode rendered(Path dir, String path, String input) throws IOException {
+        var document = dir.resolve("api.yaml");
+        java.nio.file.Files.writeString(document, """
+                openapi: 3.0.3
+                info: { title: Api, version: '1' }
+                servers: [ { url: 'https://api.example.com' } ]
+                paths:
+                """ + path.indent(2));
+        var generated = OpenApiConnectorGenerator.generate(new SpecLoader(SpecLoader.FetchPolicy.strict())
+                .load(document.toString()), GenerationOptions.defaults().withId("api"));
+        registry.register(ConnectorParser.parse(generated.text(), generated.fileName()));
+        var step = resolver.expand(ConnectorResolverTest.definition("operation: api/call\ninput: " + input + "\n")).steps().get(1);
+        assertThat(HttpRequestRenderer.problems(step)).isEmpty();
+        var process = Process.builder().id("p").businessKey("BK").variables(List.of(new Variable("v", "7"))).build();
+        return JSON.readTree(HttpRequestRenderer.render(step, process, "se"));
+    }
+
+    /** Words of the expression language, which {@code ${size}} cannot name: the input is, the parameter is not, renamed. */
+    @ParameterizedTest
+    @ValueSource(strings = {"and", "or", "not", "eq", "ne", "lt", "gt", "le", "ge", "div", "mod", "size", "empty", "new",
+            "var", "let", "const", "return", "if", "else", "for", "while", "do", "continue", "break", "function", "true",
+            "false", "null", "NaN", "switch", "case", "default", "try", "catch", "finally", "throw", "instanceof"})
+    void aParameterNamedAsAWordOfTheExpressionsIsSentUnderItsName(String name, @TempDir Path dir) throws IOException {
+        var request = rendered(dir, """
+                /items:
+                  get:
+                    operationId: call
+                    parameters:
+                      - { name: "%s", in: query, schema: { type: integer } }
+                      - { name: page, in: query, schema: { type: integer } }
+                    responses: { '200': { description: ok } }
+                """.formatted(name), "{ " + name + "Value: \"${v}\", page: \"${v}\" }");
+
+        assertThat(request.path("query").path(name).asText()).isEqualTo("7");
+        assertThat(request.path("query").path("page").asText()).isEqualTo("7");
+    }
+
+    /** Names that look special and are not: they stay as the document has them. */
+    @ParameterizedTest
+    @ValueSource(strings = {"limit", "from", "status", "headers", "input", "body", "in", "undefined"})
+    void anyOtherParameterKeepsItsNameAsAnInput(String name, @TempDir Path dir) throws IOException {
+        var request = rendered(dir, """
+                /items:
+                  get:
+                    operationId: call
+                    parameters: [ { name: %s, in: query, schema: { type: integer } } ]
+                    responses: { '200': { description: ok } }
+                """.formatted(name), "{ " + name + ": \"${v}\" }");
+
+        assertThat(request.path("query").path(name).asText()).isEqualTo("7");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json", "application/merge-patch+json", "application/vnd.api+json", "application/*+json"})
+    void aJsonBodyIsSentAsTheMediaTypeTheDocumentAsksFor(String type, @TempDir Path dir) throws IOException {
+        var request = rendered(dir, """
+                /items/{id}:
+                  patch:
+                    operationId: call
+                    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+                    requestBody:
+                      required: true
+                      content: { '%s': { schema: { type: object, properties: { name: { type: string } } } } }
+                    responses: { '200': { description: ok } }
+                """.formatted(type), "{ id: \"${v}\", name: \"${v}\" }");
+
+        assertThat(request.path("body").asText()).isEqualTo("{\"name\":\"7\"}");
+        var declared = request.path("headers").path("Content-Type");
+        if (type.equals("application/json") || type.contains("*")) {
+            assertThat(declared.isMissingNode()).isTrue(); // HTTP_CALL's own: application/json
+        } else {
+            assertThat(declared.asText()).isEqualTo(type);
+        }
     }
 
     @Test

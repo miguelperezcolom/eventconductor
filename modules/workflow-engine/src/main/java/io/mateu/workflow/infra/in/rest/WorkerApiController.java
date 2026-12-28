@@ -255,7 +255,7 @@ public class WorkerApiController {
     }
 
     @Operation(operationId = "deactivateWorker", summary = "A worker is stopping",
-            description = "Ends the worker's waiting activations now, empty, so no task is leased to a request it no longer reads. Call it before closing the long-poll.")
+            description = "Ends the worker's waiting activations now, empty, and its task streams (SSE), so no task is leased to a request it no longer reads. Call it before closing the long-poll or the stream.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "How many activations ended."),
             @ApiResponse(responseCode = "400", description = "No workerId.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
@@ -265,6 +265,9 @@ public class WorkerApiController {
         authorize(apiKey);
         if (request == null || request.workerId() == null || request.workerId().isBlank()) {
             throw invalid("workerId is required.");
+        }
+        if (streams != null) {
+            streams.ifAvailable(open -> open.deactivate(request.workerId())); // first: an open one would ask again
         }
         return new DeactivateResponse(waiters.deactivate(request.workerId()));
     }
@@ -420,6 +423,10 @@ public class WorkerApiController {
     private void authorize(String apiKey) {
         WorkerDoor.authorize(properties, apiProperties, apiKey, callerResolver, namespaceAccess);
     }
+
+    /** The SSE streams; absent with {@code workflow.workers.http.sse.enabled=false}. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.httpworkers.HttpTaskStreams> streams;
 
     /** Who is calling, and namespace isolation: absent in hand-built instances (tests), where nobody is judged. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)

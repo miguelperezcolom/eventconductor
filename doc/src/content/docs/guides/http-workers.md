@@ -130,7 +130,7 @@ paused or lost the network — makes the task available again, and another worke
 that request, so it cannot lease a new task to it after the worker is gone; without the call, that task waits
 for its lease to expire. A task that arrives anyway goes back with
 [`POST /tasks/{id}/release`](/reference/http-worker-api/#post-tasksidrelease-251), and another worker gets it at
-once. `worker-remote` and the Python SDK do both.
+once. `worker-remote` and the Python SDK do both, `worker-remote` over SSE and gRPC too.
 
 What the console and the API show (2.49):
 
@@ -281,7 +281,11 @@ workflow.workers.grpc.max-streams=100              # default; past it RESOURCE_E
 # workflow.workers.grpc.tls.private-key=/etc/tls/tls.key
 ```
 
-Also: `max-inbound-message-size` (`16MB`) and `permit-keep-alive-time` (`20s`). gRPC needs HTTP/2 end
+Also: `max-inbound-message-size` (`16MB`), `permit-keep-alive-time` (`20s`), and `keep-alive-time` and
+`keep-alive-timeout` (`10s` each): a connection silent for the first is pinged, and its stream ended when the
+answer takes longer than the second, so a worker lost without closing its connection is noticed within 20 seconds.
+`keep-alive-time=0` does not ping. A proxy in between answers for the worker: set its own idle timeout. Behind one that drops or refuses pings, an idle
+worker reconnects every 10 to 20 seconds, without losing tasks: use `0` there. gRPC needs HTTP/2 end
 to end: behind nginx ingress use `backend-protocol: GRPC` (or `GRPCS`) on a host or port of its own, with
 stream timeouts above the life of a worker.
 
@@ -310,7 +314,11 @@ worker's; `url` is not needed. A broken stream is reopened with the same back-of
   lease, `lease_token`, `attempt`, redelivery and *RUNNING on worker …* report) and never holds more than
   `max_tasks` leased and unanswered (capped by `max-tasks`). A task frees its slot when it is completed
   or failed, when a reply or heartbeat for it is refused as gone, or when its lease runs out without a
-  heartbeat.
+  heartbeat. A lease that runs out with nothing heard from the worker since it was given pauses the stream: no
+  more tasks until the worker sends any message, or 20 seconds have shown that its connection is alive.
+- **Stopping**: `Stopping{}` asks for no more tasks, and the stream stays open for the answers of the ones you are
+  running. `Release{task_id, lease_token}` gives back one you will not run, such as one that was on its way. An engine
+  that does not know them yet answers `Error{INVALID, kind: "unknown"}`.
 - **Calls**: `Complete{task_id, attempt, variables_json}`, `Fail{task_id, attempt, code, message, retryable}`,
   `Heartbeat{task_id, lease_token, extend_ms}`, `Log{task_id, attempt, level, message}`,
   `Resource{task_id, attempt, name, url}`, `Variables{task_id, attempt, variables_json}`. Set a non-zero

@@ -62,7 +62,7 @@ public class CamelWorkerProperties {
         private Map<String, String> headers = new LinkedHashMap<>();
         /** For {@code in-out}: the variable the reply body lands in. */
         private String result;
-        /** How long a send (and, for {@code in-out}, its reply) may take before the attempt fails, retryable. */
+        /** How long a send (and, for {@code in-out}, its reply) may take before the attempt fails, retryable: a retry can repeat a message that was sent late. */
         private Duration timeout = Duration.ofSeconds(30);
         /**
          * At most this many sends per period on this endpoint ({@code 20/s}, {@code 100/m}, {@code 1000/h}),

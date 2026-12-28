@@ -57,9 +57,21 @@ public class RuleEvaluator {
     }
 
     public RuleEvaluationResult evaluate(String ruleId, Map<String, Object> facts) {
-        var rule = requireSource().findById(ruleId)
+        var rule = read(requireSource(), ruleId)
                 .orElseThrow(() -> new NoSuchElementException("Rule not found: " + ruleId));
         return evaluate(rule, facts);
+    }
+
+    private static java.util.Optional<Rule> read(RuleSource source, String ruleId) {
+        try {
+            return source.findById(ruleId);
+        } catch (RuleUnreadableException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // An illegal argument is a definition that is not a rule: it is the same the next time.
+            throw new RuleUnreadableException("Rule " + ruleId + " could not be read: " + e.getMessage(), e,
+                    !(e instanceof IllegalArgumentException));
+        }
     }
 
     /**

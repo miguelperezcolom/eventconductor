@@ -26,6 +26,10 @@ public class RetryStepExecutionUseCase {
     final WorkflowMetrics workflowMetrics;
     final ProcessLockService processLockService;
 
+    /** What a child's parent has to do with it being picked up; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.usecases.process.parentnotify.PickUpChildService pickUpChildService;
+
     public void handle(RetryStepExecutionCommand command) {
         var processId = stepExecutionRepository.findById(command.stepExecutionId()).orElseThrow()
                 .getProcessId();
@@ -77,7 +81,13 @@ public class RetryStepExecutionUseCase {
         var held = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
                 .whyNotRetryStep(process, stepExecution, executions);
         if (held == null) {
-            held = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process);
+            held = pickUpChildService == null
+                    ? io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process)
+                    : pickUpChildService.whyNot(process, command.caller());
+            if (held != null && pickUpChildService != null) {
+                pickUpChildService.recordRefusal(process, stepExecution.getId(), io.mateu.workflow.application.usecases.process.operate.OperatorAudit.RETRY_STEP,
+                        command.caller(), held);
+            }
         }
         if (held != null) {
             log.warn("Step execution {} of process {} cannot be retried while the process is {}: {} — ignoring",
@@ -85,6 +95,13 @@ public class RetryStepExecutionUseCase {
             return;
         }
 
+        var parentHolds = pickUpChildService == null ? null : pickUpChildService.pickUp(process, command.caller());
+        if (parentHolds != null) {
+            pickUpChildService.recordRefusal(process, stepExecution.getId(), io.mateu.workflow.application.usecases.process.operate.OperatorAudit.RETRY_STEP,
+                    command.caller(), parentHolds);
+            log.warn("A step of process {} cannot be retried: {} — ignoring", process.getId(), parentHolds);
+            return;
+        }
         // The one in the list: the list is what the locks to take again are read from.
         var target = stepExecution.getId();
         stepExecution = executions.stream().filter(step -> step.getId().equals(target)).findFirst().orElse(stepExecution);

@@ -9,7 +9,9 @@ import io.mateu.workflow.worker.camel.CamelPayloads.Format;
 import io.mateu.workflow.trigger.camel.CamelTriggersProperties.Trigger;
 import org.apache.camel.CamelContext;
 import org.apache.camel.Exchange;
+import org.apache.camel.Route;
 import org.apache.camel.builder.RouteBuilder;
+import org.apache.camel.spi.SupervisingRouteController;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -59,6 +61,12 @@ public class CamelTriggerRoutes extends RouteBuilder {
 
     /** Checks every consumer URI against the context's components, then adds the routes. */
     public void addTo(CamelContext camel) throws Exception {
+        check(camel);
+        camel.addRoutes(this);
+    }
+
+    /** Fails on a consumer URI the context's components do not take. */
+    void check(CamelContext camel) {
         triggers.forEach((name, trigger) -> {
             try {
                 camel.getEndpoint(trigger.getFrom());
@@ -67,7 +75,40 @@ public class CamelTriggerRoutes extends RouteBuilder {
                         + " (is the component, e.g. camel-jms or camel-sftp, on the classpath?)", e);
             }
         });
-        camel.addRoutes(this);
+    }
+
+    /**
+     * Adds the routes to a context that may be running already, one by one. A supervising route controller takes them
+     * on, but does not start the ones added this late unless it has an initial delay: they are started through it, and
+     * one that does not start is left to it.
+     */
+    void add(CamelContext camel) throws Exception {
+        var supervising = camel.getRouteController() instanceof SupervisingRouteController controller ? controller : null;
+        // They do not start in a context told not to start its routes, which is what a supervised one always says.
+        var starts = autoStartup && (camel.isAutoStartup() || supervising != null);
+        for (var trigger : triggers.entrySet()) {
+            camel.addRoutes(new CamelTriggerRoutes(Map.of(trigger.getKey(), trigger.getValue()), engine, starts));
+            if (starts && supervising != null && camel.isStarted()) {
+                start(trigger.getKey(), camel, supervising);
+            }
+        }
+    }
+
+    private void start(String name, CamelContext camel, SupervisingRouteController supervising) throws Exception {
+        var id = ROUTE_PREFIX + name;
+        // Not one that the supervision is told to leave out: Camel starts it as an ordinary route.
+        var supervised = camel.getRoute(id).getProperties().containsKey(Route.SUPERVISED);
+        if (supervised && supervising.getInitialDelay() > 0) {
+            return;
+        }
+        try {
+            supervising.startRoute(id);
+        } catch (Exception e) {
+            if (!supervised) {
+                throw e;
+            }
+            log.warn("Camel trigger '{}' did not start and is supervised: Camel tries it again ({})", name, rootMessage(e));
+        }
     }
 
     @Override

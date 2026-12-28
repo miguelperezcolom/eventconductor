@@ -209,6 +209,12 @@
             <version>4.24.0</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.apache.camel</groupId>
+            <artifactId>camel-file</artifactId>
+            <version>4.24.0</version>
+            <scope>test</scope>
+        </dependency>
         <!-- The built-in llm-call task, driven through the engine against a stub model. -->
         <dependency>
             <groupId>io.mateu.workflow</groupId>

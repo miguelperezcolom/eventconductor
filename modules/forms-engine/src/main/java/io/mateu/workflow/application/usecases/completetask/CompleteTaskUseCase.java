@@ -7,6 +7,7 @@ import io.mateu.workflow.application.services.FormSubmission;
 import io.mateu.workflow.application.services.TaskAuthorization;
 import io.mateu.workflow.domain.FormExecution;
 import io.mateu.workflow.domain.FormExecutionStatus;
+import io.mateu.workflow.domain.Value;
 import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.dtos.events.integration.TaskLogEmitted;
@@ -17,6 +18,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.stream.function.StreamOperations;
 import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 
 @Service
 @Slf4j
@@ -40,10 +45,11 @@ public class CompleteTaskUseCase {
      * deliberately given no fallback deadline, because people take days. Nothing anywhere would
      * notice: the step waits forever for an answer that was already given.
      *
-     * <p>Hence the order. Replying before saving means both possible failures leave the task open
-     * and re-submittable — a refused reply saves nothing, and a save that fails after a delivered
-     * reply leaves a task the user can submit again. The second reply is harmless: the engine
-     * ignores a status update for a step that already reached a terminal state.
+     * <p>Hence the order. The answers are written on the task, the reply is sent, and only then is the
+     * task closed, so both possible failures leave it open and re-submittable: a refused reply takes the
+     * answers back off it, and a task that could not be closed after a delivered reply is closed by
+     * submitting it again, with the answers it was submitted with (see {@link #begin}). The second reply
+     * is harmless: the engine ignores a status update for a step that already reached a terminal state.
      *
      * @throws io.mateu.workflow.application.services.TaskActionRefusedException when the task's form is
      *         not in the catalogue: there is nothing to check the answers, or the person, against
@@ -110,37 +116,129 @@ public class CompleteTaskUseCase {
         // field is missing. The values are posted by a browser and become process variables that
         // later steps read: without this, which variables a process carries is whoever-submitted's
         // to decide. See FormSubmission.
-        var values = FormSubmission.accepted(form, command.values(), command.taskId());
+        var values = cleared(FormSubmission.accepted(form, command.values(), command.taskId()), open);
+
+        var begun = begin(open, values);
+        if (begun == null) {
+            log.warn("Task {} was closed while it was being completed — its record is left as it is", command.taskId());
+            return;
+        }
 
         var execution = open
-                .withValues(values)
+                .withValues(begun.answers())
                 .withStatus(FormExecutionStatus.COMPLETED);
 
         emitLog(execution);
 
-        WorkerReply.send(streamBridge, new TaskStatusChanged(
-                execution.stepExecutionId(),
-                TaskStatus.COMPLETED,
-                execution.values().stream().map(v -> new Variable(v.name(), v.value())).toList(),
-                execution.processId(), false,
-                // The dispatch this task was opened for: an answer to a task its step has moved on from is not
-                // taken for the one the step waits for now.
-                execution.attempt()).withActor(actorOf(completedBy)).fromFormsEngine());
+        try {
+            WorkerReply.send(streamBridge, new TaskStatusChanged(
+                    execution.stepExecutionId(),
+                    TaskStatus.COMPLETED,
+                    execution.values().stream().map(v -> new Variable(v.name(), v.value())).toList(),
+                    execution.processId(), false,
+                    // The dispatch this task was opened for: an answer to a task its step has moved on from is not
+                    // taken for the one the step waits for now.
+                    execution.attempt()).withActor(actorOf(completedBy)).fromFormsEngine());
+        } catch (RuntimeException e) {
+            withdraw(execution, begun, e);
+            throw e;
+        }
 
         // Written over the task as it is stored now, and only while it is still open: an escalation or a
         // release that came in since it was read is kept (not overwritten with what was read), and a task
         // the engine cancelled meanwhile stays cancelled — its step is over, and the engine ignored the reply.
         var completed = formExecutionRepository.update(execution.id(), current -> current.isOpen()
-                ? current.withValues(values).withUserId(execution.userId()).withStatus(FormExecutionStatus.COMPLETED)
+                ? current.withValues(begun.answers()).withSubmittedAt(null).withUserId(execution.userId()).withStatus(FormExecutionStatus.COMPLETED)
                 : null);
         if (completed.isEmpty()) {
             log.warn("Task {} was closed while it was being completed — its record is left as it is", command.taskId());
-            return;
+        } else {
+            formsMetrics.taskCompleted(execution.formId(), FormsMetrics.durationOf(execution));
+            humanTaskEvents.changed(completed.get(), io.mateu.workflow.dtos.events.integration.HumanTaskChanged.COMPLETED);
         }
 
-        formsMetrics.taskCompleted(execution.formId(), FormsMetrics.durationOf(execution));
+        if (!begun.answers().equals(values)) {
+            throw new io.mateu.workflow.application.services.TaskActionRefusedException("Task " + command.taskId()
+                    + " had already been submitted with other answers, and those are the ones its process has. These"
+                    + " were not taken.", false);
+        }
+    }
 
-        humanTaskEvents.changed(completed.get(), io.mateu.workflow.dtos.events.integration.HumanTaskChanged.COMPLETED);
+    /**
+     * Writes the answers on the task, still open, before the engine is told — so that whatever happens next, the
+     * task's record and the process have the same ones, and marks them as submitted. A task that has the mark was
+     * submitted before: by another request at this very moment, or by one whose node stopped before it closed the
+     * task. The engine may have those answers, and it takes the first it is given, so this completion goes on with
+     * them. Answers without the mark are a draft — a task admin's, an application's — and the person's replace them.
+     *
+     * @return what the task is completed with; null when it was closed meanwhile
+     */
+    private Begun begin(FormExecution open, List<Value> values) {
+        // Written by the change, which a store may call more than once: each call says the same of what it was given.
+        var stored = new FormExecution[1];
+        formExecutionRepository.update(open.id(), current -> {
+            stored[0] = current;
+            return current.isOpen() && sameHolder(current, open) && current.submittedAt() == null
+                    ? current.withValues(values).withSubmittedAt(LocalDateTime.now(ZoneOffset.UTC)) : null;
+        });
+        var current = stored[0];
+        if (current == null || !current.isOpen()) {
+            return null;
+        }
+        if (!sameHolder(current, open)) {
+            throw new io.mateu.workflow.application.services.TaskActionRefusedException("Task " + open.id()
+                    + " is completed by whoever holds it, and it changed hands while it was being completed", false);
+        }
+        if (current.submittedAt() == null) {
+            return new Begun(values, true, current.values());
+        }
+        return new Begun(current.values() == null ? List.of() : current.values(), false, null);
+    }
+
+    /** The answers a completion goes on with, whether it is the one that wrote them, and what was there before. */
+    private record Begun(List<Value> answers, boolean own, List<Value> before) {
+    }
+
+    /**
+     * The reply was refused: the task goes back to waiting for an answer, which may be another. Not when the answers
+     * are of an earlier submission: that one may have reached the engine.
+     */
+    private void withdraw(FormExecution execution, Begun begun, RuntimeException cause) {
+        if (!begun.own()) {
+            return;
+        }
+        try {
+            formExecutionRepository.update(execution.id(), current -> current.isOpen()
+                    && current.submittedAt() != null && begun.answers().equals(current.values())
+                    ? current.withValues(begun.before()).withSubmittedAt(null) : null);
+        } catch (RuntimeException e) {
+            log.warn("The answers of task {} could not be withdrawn; submitting it again sends the same ones", execution.id(), e);
+            cause.addSuppressed(e);
+        }
+    }
+
+    private static boolean sameHolder(FormExecution one, FormExecution other) {
+        return one.isAssigned() ? one.userId().equals(other.userId()) : !other.isAssigned();
+    }
+
+    /**
+     * The answers, with the fields left without a value said as the process needs it. One that opened with the
+     * process's value and comes back with none was emptied, and the process is told so — with an empty text, as when
+     * the person empties a text field — or it would keep the old one. Any other field without a value has no answer.
+     */
+    private static List<Value> cleared(List<Value> values, FormExecution task) {
+        var shown = new java.util.HashSet<String>();
+        if (task.variables() != null) {
+            task.variables().stream()
+                    .filter(v -> v != null && v.value() != null && !v.value().isEmpty()
+                            // Never shown, so never emptied: see TaskFormValues.
+                            && !io.mateu.workflow.crypto.VariableEnvelope.isSealed(v.value()))
+                    .forEach(v -> shown.add(v.name()));
+        }
+        return values.stream()
+                .filter(value -> value.value() != null || shown.contains(value.name()))
+                .map(value -> value.value() == null ? new Value(value.name(), "") : value)
+                .toList();
     }
 
     /**

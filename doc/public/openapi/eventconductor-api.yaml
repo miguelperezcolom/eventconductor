@@ -2179,8 +2179,9 @@ paths:
       - Workers
   /workflow/api/workers/deactivate:
     post:
-      description: "Ends the worker's waiting activations now, empty, so no task is\
-        \ leased to a request it no longer reads. Call it before closing the long-poll."
+      description: "Ends the worker's waiting activations now, empty, and its task\
+        \ streams (SSE), so no task is leased to a request it no longer reads. Call\
+        \ it before closing the long-poll or the stream."
       operationId: deactivateWorker
       requestBody:
         content:

@@ -81,6 +81,15 @@ public interface LockService {
      */
     List<Grant> releaseAll(String processId);
 
+    /** A lock, by its name and key. */
+    record Held(String lockName, String lockKey) {}
+
+    /** The locks {@code processId} holds now; not the ones it is queued for. */
+    List<Held> heldBy(String processId);
+
+    /** Drops {@code processId} from every queue it waits in; the locks it holds stay. Idempotent. */
+    void leaveQueues(String processId);
+
     /**
      * The locks {@code processId} holds stop having a lease: no reaper takes them away, only the process lets
      * them go. For a process that failed and keeps its locks until an operator settles it

@@ -39,6 +39,8 @@ public final class FakeOAuth2Provider implements AutoCloseable {
     private final AtomicInteger sequence = new AtomicInteger();
     public final AtomicInteger exchanges = new AtomicInteger();
     public final AtomicInteger refreshes = new AtomicInteger();
+    /** Requests that reached the token endpoint, counted before {@link #delayMillis}. */
+    public final AtomicInteger arrivals = new AtomicInteger();
     public volatile long expiresIn = 3600;
     public volatile boolean rotate = true;
     public volatile boolean issueRefreshToken = true;
@@ -86,6 +88,7 @@ public final class FakeOAuth2Provider implements AutoCloseable {
 
     private void token(HttpExchange exchange) throws IOException {
         try {
+            arrivals.incrementAndGet();
             if (delayMillis > 0) {
                 Thread.sleep(delayMillis);
             }

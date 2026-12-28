@@ -1,5 +1,6 @@
 package io.mateu.workflow.infra.in.rest;
 
+import io.mateu.workflow.application.services.AnswerText;
 import io.mateu.workflow.application.services.FormSubmission;
 import io.mateu.workflow.application.services.TaskActionRefusedException;
 import io.mateu.workflow.application.services.TaskCallers;
@@ -85,7 +86,7 @@ public class TaskInboxController {
     public record TaskList(List<TaskView> items, long total, int page, int size) {
     }
 
-    public record CompleteRequest(Map<String, Object> values) {
+    public record CompleteRequest(@ExactNumbers Map<String, Object> values) {
     }
 
     public record AssignRequest(String assignee, List<String> candidateUsers, List<String> candidateGroups) {
@@ -131,8 +132,7 @@ public class TaskInboxController {
     public TaskView complete(@PathVariable String id, @RequestBody(required = false) CompleteRequest body) {
         var caller = caller();
         var values = body == null || body.values() == null ? List.<Value>of() : body.values().entrySet().stream()
-                .filter(entry -> entry.getValue() != null)
-                .map(entry -> new Value(entry.getKey(), entry.getValue().toString()))
+                .map(entry -> new Value(entry.getKey(), AnswerText.of(entry.getValue())))
                 .toList();
         completeTaskUseCase.handle(new CompleteTaskCommand(id, values), caller);
         return view(taskInbox.get(id, caller), TaskInboxOrder.nowUtc(), false);

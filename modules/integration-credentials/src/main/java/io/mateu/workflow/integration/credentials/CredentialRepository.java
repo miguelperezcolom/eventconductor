@@ -34,10 +34,11 @@ public interface CredentialRepository {
      * gives it the credential as it is once the lock is held. What {@code work} writes through this repository
      * is committed when it returns, on its own (never as part of a caller's transaction). This is how one node,
      * and only one, refreshes an OAuth2 token: providers that rotate refresh tokens invalidate the old one,
-     * so two concurrent refreshes would leave one of them holding a dead token.
+     * so two concurrent refreshes would leave one of them holding a dead token. Whoever changes a credential after
+     * reading it does both in here too, or it could write the secrets it read over the ones a refresh has just stored.
      *
      * <p>The default serialises callers within this JVM only; a repository shared by several nodes must lock
-     * the row (the JDBC one does: {@code SELECT … FOR UPDATE} in a new transaction).
+     * across them (the JDBC one its row, {@code SELECT … FOR UPDATE} in a new transaction; the MongoDB one a lease).
      */
     default <T> T locked(String name, java.util.function.Function<Optional<Stored>, T> work) {
         synchronized (LocalLocks.of(this, name)) {

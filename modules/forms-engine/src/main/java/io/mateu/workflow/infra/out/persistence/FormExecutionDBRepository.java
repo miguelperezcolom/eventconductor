@@ -9,6 +9,7 @@ import io.mateu.workflow.domain.TaskPage;
 import io.mateu.workflow.domain.TaskQuery;
 import io.mateu.workflow.domain.Value;
 import io.mateu.workflow.domain.Variable;
+import io.mateu.workflow.infra.out.shared.TaskSealing;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
@@ -44,12 +45,7 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
                 .map(this::map);
     }
 
-    /**
-     * The forms engine is a worker: it does not know which variables a definition declares sensitive. So,
-     * when an encryption key is configured (the same workflow.encryption.* as the engine), it seals every
-     * variable value a task carries before storing it — a value already sealed by the engine stays as it
-     * came — and opens them when it reads a task back for its form.
-     */
+    /** Variables and answers are stored sealed when there is a key: see {@link TaskSealing}. */
     @com.fasterxml.jackson.annotation.JsonIgnore
     io.mateu.workflow.crypto.VariableEncryption encryption = io.mateu.workflow.crypto.VariableEncryption.DISABLED;
 
@@ -58,27 +54,8 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
         this.encryption = encryption == null ? io.mateu.workflow.crypto.VariableEncryption.DISABLED : encryption;
     }
 
-    private java.util.List<Variable> sealAll(java.util.List<Variable> variables) {
-        if (variables == null || !encryption.enabled()) {
-            return variables;
-        }
-        return variables.stream()
-                .map(v -> v == null ? null : new Variable(v.name(), encryption.seal(v.value())))
-                .toList();
-    }
-
-    private java.util.List<Variable> openAll(java.util.List<Variable> variables) {
-        if (variables == null) {
-            return null;
-        }
-        return variables.stream()
-                .map(v -> v == null || !io.mateu.workflow.crypto.VariableEnvelope.isSealed(v.value()) ? v
-                        : new Variable(v.name(), encryption.openIfPossible(v.value())))
-                .toList();
-    }
-
     FormExecution map(FormExecutionEntity entity) {
-        return new FormExecution(
+        return TaskSealing.open(new FormExecution(
                 entity.getId(),
                 entity.getFormId(),
                 entity.getProcessId(),
@@ -87,7 +64,7 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
                 FormExecutionStatus.valueOf(entity.getStatus()),
                 entity.getUserId(),
                 entity.getUserGroup(),
-                openAll(listFromJson(entity.getVariables(), Variable.class)),
+                listFromJson(entity.getVariables(), Variable.class),
                 listFromJson(entity.getValues(), Value.class),
                 entity.getCandidateUsers() == null ? List.of() : List.copyOf(entity.getCandidateUsers()),
                 entity.getCandidateGroups() == null ? List.of() : List.copyOf(entity.getCandidateGroups()),
@@ -100,8 +77,9 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
                 entity.getEscalatedAt(),
                 entity.getRestricted(),
                 entity.getNamespace(),
-                entity.getAttempt()
-                );
+                entity.getAttempt(),
+                entity.getSubmittedAt()
+                ), encryption);
     }
 
     @Override
@@ -110,14 +88,28 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
         return execution.id();
     }
 
-    private FormExecutionEntity entity(FormExecution execution) {
+    @Override
+    public boolean create(FormExecution task) {
+        try {
+            return formExecutionEntityRepository.insertIfAbsent(entity(task));
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // Another node stored it between the look and the insert.
+            if (formExecutionEntityRepository.existsById(task.id())) {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    private FormExecutionEntity entity(FormExecution task) {
+        var execution = TaskSealing.seal(task, encryption);
         var entity = new FormExecutionEntity(
                 execution.id(),
                 execution.formId(),
                 execution.processId(),
                 execution.stepId(),
                 execution.stepExecutionId(),
-                toJson(sealAll(execution.variables())),
+                toJson(execution.variables()),
                 toJson(execution.values()),
                 execution.status().name(),
                 execution.userId(),
@@ -135,6 +127,7 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
         entity.setRestricted(execution.restricted());
         entity.setNamespace(execution.namespace());
         entity.setAttempt(execution.attempt());
+        entity.setSubmittedAt(execution.submittedAt());
         return entity;
     }
 
@@ -156,7 +149,7 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
     }
 
     /**
-     * In one transaction, on the row locked ({@code FormExecutionEntityRepository#updateLocked}): the task a
+     * In one transaction, on the row locked ({@code FormExecutionWrites#updateLocked}): the task a
      * transition decides on is the task it writes over.
      */
     @Override

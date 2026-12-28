@@ -59,8 +59,41 @@ class KafkaWebhookPublisherTest {
         assertThatThrownBy(() -> publisher(Duration.ofSeconds(1)).publish("github-events", PublishersTest.EVENT))
                 .isInstanceOfSatisfying(WebhookRejectedException.class, e -> {
                     assertThat(e.status()).isEqualTo(502);
-                    assertThat(e.getMessage()).contains("github-topic");
                 });
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aRecordLargerThanKafkaTakesIsA413() {
+        when(template.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.failedFuture(
+                new org.springframework.kafka.KafkaException("send", new org.apache.kafka.common.errors.RecordTooLargeException("1 MB"))));
+
+        assertThatThrownBy(() -> publisher(Duration.ofSeconds(1)).publish("github-events", PublishersTest.EVENT))
+                .isInstanceOfSatisfying(WebhookRejectedException.class, e -> assertThat(e.status()).isEqualTo(413));
+    }
+
+    /** With the real producer: the send itself waits for the topic's metadata, 60 s unless it is told otherwise. */
+    @Test
+    void withKafkaDownTheSenderIsAnsweredWithinTheSendTimeout() {
+        var properties = new WebhookGatewayProperties();
+        properties.getKafka().setBootstrapServers("127.0.0.1:1");
+        properties.getKafka().setSendTimeout(Duration.ofSeconds(1));
+        properties.getKafka().getProperties().put("max.block.ms", "45000");
+        var factory = new org.springframework.kafka.core.DefaultKafkaProducerFactory<byte[], byte[]>(
+                WebhookKafkaConfig.producer(properties, new org.springframework.mock.env.MockEnvironment(), null));
+        try {
+            var destinations = new WebhookDestinationsProperties();
+            var destination = new WebhookDestinationsProperties.Destination();
+            destination.setTopic("github-topic");
+            destinations.getDestinations().put("github-events", destination);
+            var publisher = new KafkaWebhookPublisher(new KafkaTemplate<>(factory), destinations, Duration.ofSeconds(1));
+
+            org.junit.jupiter.api.Assertions.assertTimeout(Duration.ofSeconds(20), () ->
+                    assertThatThrownBy(() -> publisher.publish("github-events", PublishersTest.EVENT))
+                            .isInstanceOfSatisfying(WebhookRejectedException.class, e -> assertThat(e.status()).isEqualTo(502)));
+        } finally {
+            factory.destroy();
+        }
     }
 
     @Test

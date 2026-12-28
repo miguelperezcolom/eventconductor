@@ -192,4 +192,20 @@ class RulesMcpToolsTest {
 
         assertThat(tools.importRulesFromGit()).isEqualTo("No new rule definitions found.\n");
     }
+
+    /** A rule that is valid and probably says something else: the agent that wrote it is the one that can tell. */
+    @Test
+    void a_cell_that_compares_with_an_unknown_word_is_said_when_validating_and_when_saving() {
+        var real = new RulesMcpTools(rules, new RuleValidator(), evaluator, new RuleJsonMapper(), saveRule, deleteRule, gitImport);
+        when(saveRule.handle(any())).thenReturn("r1");
+        var definition = """
+                {"id": "r1", "name": "Discount", "type": "decision-table", "inputs": ["category"], "outputs": ["discount"],
+                 "rows": [{"when": ["%s"], "then": ["10"]}]}
+                """;
+
+        assertThat(real.validateRule(definition.formatted("!= GOLD"))).startsWith("valid\nWarnings:").contains("!= 'GOLD'");
+        assertThat(real.saveRule(definition.formatted("!= GOLD"))).startsWith("r1\nWarnings:").contains("!= 'GOLD'");
+        assertThat(real.validateRule(definition.formatted("!= 'GOLD'"))).isEqualTo("valid");
+        assertThat(real.saveRule(definition.formatted("!= 'GOLD'"))).isEqualTo("r1");
+    }
 }

@@ -1,7 +1,10 @@
 package io.mateu.workflow.worker.llm;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaLocation;
@@ -14,6 +17,7 @@ import io.mateu.workflow.worker.api.TaskHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.metadata.FinishReasonCategory;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -64,7 +68,10 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
     }
 
     private static final Logger log = LoggerFactory.getLogger(LlmCallHandler.class);
-    private static final ObjectMapper JSON = new ObjectMapper();
+    /** Decimals keep the digits the model wrote: through a double, an amount could change. */
+    private static final ObjectMapper JSON = JsonMapper.builder()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES).build();
     private static final Pattern FENCE = Pattern.compile("```(?:json|JSON)?\\s*\\n?(.*?)\\n?```", Pattern.DOTALL);
     private static final Set<Integer> RETRYABLE_CLIENT_ERRORS = Set.of(408, 409, 429);
     private static final int MAX_REPORTED_ERRORS = 5;
@@ -154,6 +161,10 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
 
         Object json = null;
         String text = answer.text();
+        var unusable = unusable(answer, structured);
+        if (unusable != null) {
+            throw refused(unusable, answer, connection, connectionName, call, elapsed);
+        }
         if (structured) {
             try {
                 var document = extractJson(text);
@@ -167,12 +178,8 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
                 json = JSON.readValue(document, Object.class);
                 text = document;
             } catch (TaskFailure invalidOutput) {
-                // The answer was refused, but it was paid for: the engine's AI usage ledger counts it.
-                invalidOutput.reporting(Map.of(USAGE_VARIABLE, List.of(usageReport(connection.getProvider(), answer))));
-                metrics.call(call, LlmCallMetrics.INVALID_OUTPUT, elapsed);
-                log.info("LLM_CALL {} on {}: invalid output in {} ms, {} in / {} out tokens (step {})", answer.model(),
-                        connectionName, elapsed / 1_000_000, answer.inputTokens(), answer.outputTokens(), call.step());
-                throw invalidOutput;
+                throw refused(cut(answer) && !invalidOutput.getMessage().contains(CUT)
+                        ? invalid(answer, invalidOutput.getMessage()) : invalidOutput, answer, connection, connectionName, call, elapsed);
             }
         }
         metrics.call(call, LlmCallMetrics.SUCCESS, elapsed);
@@ -181,6 +188,41 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
         var outputs = outputs(request, text, json, answer);
         outputs.put(USAGE_VARIABLE, List.of(usageReport(connection.getProvider(), answer)));
         return outputs;
+    }
+
+    /** An answer that is not taken, but was paid for: the engine's AI usage ledger counts it. */
+    private TaskFailure refused(TaskFailure failure, Answer answer, LlmWorkerProperties.Connection connection,
+                                String connectionName, LlmCallMetrics.Call call, long elapsed) {
+        failure.reporting(Map.of(USAGE_VARIABLE, List.of(usageReport(connection.getProvider(), answer))));
+        metrics.call(call, LlmCallMetrics.INVALID_OUTPUT, elapsed);
+        log.info("LLM_CALL {} on {}: {} in {} ms, {} in / {} out tokens (step {})", answer.model(), connectionName,
+                failure.code(), elapsed / 1_000_000, answer.inputTokens(), answer.outputTokens(), call.step());
+        return failure;
+    }
+
+    /**
+     * Why the answer is no answer: there is none, the provider withheld it, or it stops half-way. The last two would
+     * come out the same, and be charged, again, so they are not retried. A cut structured answer is left to its schema.
+     */
+    private static TaskFailure unusable(Answer answer, boolean structured) {
+        if (answer.missing() && !structured) { // a structured one is empty, which is not valid
+            return new TaskFailure("LLM_ERROR", "the provider answered without an answer", true);
+        }
+        if (answer.end() == FinishReasonCategory.FILTERED) {
+            return new TaskFailure("LLM_FILTERED", "the model or the provider's content filter refused to answer (finish reason "
+                    + answer.finishReason() + "); it is not retried: asking again is charged again", false);
+        }
+        if (cut(answer) && !structured) {
+            return new TaskFailure("LLM_TRUNCATED", "the answer was cut" + CUT + " after " + answer.outputTokens()
+                    + " output tokens — raise it, or ask for less; it is not retried: asking again is charged again", false);
+        }
+        return null;
+    }
+
+    private static final String CUT = " at maxTokens (or the model's own limit)";
+
+    private static boolean cut(Answer answer) {
+        return answer.end() == FinishReasonCategory.TRUNCATED;
     }
 
     /**
@@ -270,8 +312,8 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
     }
 
     /** What the model said, and what it cost. */
-    record Answer(String text, String model, String finishReason, Integer inputTokens, Integer outputTokens,
-                  Integer totalTokens) {
+    record Answer(String text, String model, String finishReason, FinishReasonCategory end, boolean missing,
+                  Integer inputTokens, Integer outputTokens, Integer totalTokens) {
     }
 
     private static Answer answerOf(ChatResponse response, String requestedModel) {
@@ -279,13 +321,19 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
         var text = generation == null || generation.getOutput() == null ? null : generation.getOutput().getText();
         var finishReason = generation == null || generation.getMetadata() == null ? null
                 : generation.getMetadata().getFinishReason();
+        var end = generation == null || generation.getMetadata() == null ? null
+                : generation.getMetadata().getFinishReasonCategory();
+        if (generation != null && (text == null || text.isBlank()) && generation.getOutput() != null
+                && generation.getOutput().getMetadata().get("refusal") instanceof String refusal && !refusal.isBlank()) {
+            end = FinishReasonCategory.FILTERED; // refused in a field of its own, with an ordinary finish reason
+        }
         var metadata = response == null ? null : response.getMetadata();
         var usage = metadata == null ? null : metadata.getUsage();
         var model = firstSet(metadata == null ? null : metadata.getModel(), requestedModel);
         Integer input = usage == null ? null : usage.getPromptTokens();
         Integer output = usage == null ? null : usage.getCompletionTokens();
         Integer total = usage == null ? null : usage.getTotalTokens();
-        return new Answer(text == null ? "" : text, model, finishReason, input, output, total);
+        return new Answer(text == null ? "" : text, model, finishReason, end, generation == null, input, output, total);
     }
 
     /** The JSON document in an answer: the whole answer, the inside of a code fence, or the outermost braces. */
@@ -321,10 +369,8 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
     }
 
     private static TaskFailure invalid(Answer answer, String reason) {
-        var truncated = answer.finishReason() != null
-                && Set.of("max_tokens", "length", "MAX_TOKENS", "LENGTH").contains(answer.finishReason());
         return new TaskFailure("LLM_INVALID_OUTPUT", reason
-                + (truncated ? " (the answer was cut at maxTokens — raise it)" : ""), true);
+                + (cut(answer) ? " (the answer was cut" + CUT + " — raise it: each retry is charged)" : ""), true);
     }
 
     private LinkedHashMap<String, Object> outputs(JsonNode request, String text, Object json, Answer answer) {

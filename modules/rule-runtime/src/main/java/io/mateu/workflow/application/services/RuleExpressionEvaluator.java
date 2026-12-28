@@ -1,13 +1,18 @@
 package io.mateu.workflow.application.services;
 
+import io.mateu.workflow.crypto.VariableEnvelope;
 import io.mateu.workflow.expression.ExpressionGuard;
 import io.mateu.workflow.expression.ExpressionSandbox;
 import org.apache.commons.jexl3.JexlContext;
 import org.apache.commons.jexl3.JexlEngine;
+import org.apache.commons.jexl3.JexlExpression;
 import org.apache.commons.jexl3.JexlFeatures;
+import org.apache.commons.jexl3.JexlScript;
 import org.apache.commons.jexl3.MapContext;
 import org.apache.commons.jexl3.introspection.JexlPermissions;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -61,8 +66,47 @@ public class RuleExpressionEvaluator {
             if (facts != null) {
                 facts.forEach(context::set);
             }
-            return jexl.createExpression(expression).evaluate(context);
+            var parsed = jexl.createExpression(expression);
+            refuseToReadSealed(parsed, facts);
+            return parsed.evaluate(context);
         });
+    }
+
+    /**
+     * Only for what the expression reads: a rule that does not look at a sensitive variable is evaluated by a
+     * worker that has no key, as it always was.
+     */
+    private static void refuseToReadSealed(JexlExpression expression, Map<String, Object> facts) {
+        if (facts == null || !(expression instanceof JexlScript script)) {
+            return;
+        }
+        for (var path : script.getVariables()) {
+            Object read = facts;
+            for (var name : path) {
+                if (!(read instanceof Map<?, ?> map)) {
+                    break; // a property of the value: it reads the value
+                }
+                read = map.get(name);
+            }
+            var sealed = sealedIn(read);
+            if (sealed != null) {
+                throw new SealedFactException(String.join(".", path), VariableEnvelope.parse(sealed).keyId());
+            }
+        }
+    }
+
+    private static String sealedIn(Object value) {
+        if (value instanceof String text) {
+            return VariableEnvelope.isSealed(text) ? text : null;
+        }
+        var inside = value instanceof Map<?, ?> map ? map.values() : value instanceof Collection<?> list ? list : List.of();
+        for (var element : inside) {
+            var sealed = sealedIn(element);
+            if (sealed != null) {
+                return sealed;
+            }
+        }
+        return null;
     }
 
     /**

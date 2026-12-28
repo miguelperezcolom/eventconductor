@@ -4,6 +4,7 @@ import io.mateu.uidl.UserFacingException;
 import io.mateu.uidl.interfaces.CrudStore;
 import io.mateu.workflow.application.out.RuleRepository;
 import io.mateu.workflow.application.services.RuleJsonMapper;
+import io.mateu.workflow.application.services.RuleValidator;
 import io.mateu.workflow.application.services.RuleValidator.RuleValidationException;
 import io.mateu.workflow.application.usecases.deleterule.DeleteRuleCommand;
 import io.mateu.workflow.application.usecases.deleterule.DeleteRuleUseCase;
@@ -29,6 +30,7 @@ public class RuleRowsRepository implements CrudStore<RuleRow> {
     private final RuleJsonMapper ruleJsonMapper;
     private final SaveRuleUseCase saveRuleUseCase;
     private final DeleteRuleUseCase deleteRuleUseCase;
+    private final RuleValidator ruleValidator;
 
     @Override
     public Optional<RuleRow> findById(String id) {
@@ -69,6 +71,6 @@ public class RuleRowsRepository implements CrudStore<RuleRow> {
     private RuleRow toRow(Rule rule) {
         return new RuleRow(rule.id(), rule.name(),
                 rule.type() != null ? rule.type().label() : null,
-                rule.version(), ruleJsonMapper.toJson(rule));
+                rule.version(), ruleJsonMapper.toJson(rule), String.join("\n", ruleValidator.warnings(rule)));
     }
 }

@@ -64,6 +64,10 @@ public class RestartProcessUseCase {
     final ProcessLockService processLockService;
     final DownstreamEventPublisher downstreamEventPublisher;
 
+    /** What a child's parent has to do with it being picked up; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.usecases.process.parentnotify.PickUpChildService pickUpChildService;
+
     public void handle(RestartProcessCommand command) {
         // Under the process lock, like every other writer of the process: the status check and the
         // writes that follow it are one unit, so two restarts of the same process cannot both reset
@@ -93,7 +97,13 @@ public class RestartProcessUseCase {
         // step has replaced with another.
         var held = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.whyNotRevive(process, stepExecutions);
         if (held == null) {
-            held = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process);
+            held = pickUpChildService == null
+                    ? io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process)
+                    : pickUpChildService.whyNot(process, command.caller());
+            if (held != null && pickUpChildService != null) {
+                pickUpChildService.recordRefusal(process, null, io.mateu.workflow.application.usecases.process.operate.OperatorAudit.RESTART,
+                        command.caller(), held);
+            }
         }
         if (held != null) {
             log.warn("Process {} cannot be restarted while it is {}: {} — ignoring",
@@ -110,6 +120,14 @@ public class RestartProcessUseCase {
             log.warn("Process {} cannot be restarted now: {} — ignoring", process.getId(), heldByAgent);
             return;
         }
+        var parentHolds = pickUpChildService == null ? null : pickUpChildService.pickUp(process, command.caller());
+        if (parentHolds != null) {
+            pickUpChildService.recordRefusal(process, null, io.mateu.workflow.application.usecases.process.operate.OperatorAudit.RESTART,
+                    command.caller(), parentHolds);
+            log.warn("Process {} cannot be restarted: {} — ignoring", process.getId(), parentHolds);
+            return;
+        }
+        var givenBack = stepOverProcessUseCase.giveBackItsSections(process, stepExecutions);
         // Read before resetting: the reset is what clears the startedAt this reads.
         var first = firstStarted(stepExecutions);
         var initialVariables = first == null ? null : first.getVariables();
@@ -168,6 +186,7 @@ public class RestartProcessUseCase {
         log.info("Process {} restarted from the beginning: {} step execution(s) reset",
                 process.getId(), stepExecutions.size());
 
+        givenBack.forEach(grant -> stepOverProcessUseCase.wake(grant, "acquired"));
         stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
         processRepository.operationFinished(process.getId(), operationId);
     }

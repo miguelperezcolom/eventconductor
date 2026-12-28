@@ -43,7 +43,7 @@ public class ExecutorsConfig {
                         outputs.add(new Variable(name, value != null ? String.valueOf(value) : null)));
                 updateStepExecution.handle(new UpdateStepExecutionCommand(
                         request.taskExecutionId(), outputs,
-                        "Rule " + ruleId + (result.matched() ? " matched: " + result.outputs() : " did not match"),
+                        "Rule " + ruleId + (result.matched() ? " matched: " + String.join(", ", result.outputs().keySet()) : " did not match"),
                         StepExecutionStatus.COMPLETED));
             } catch (Exception e) {
                 updateStepExecution.handle(new UpdateStepExecutionCommand(
