@@ -1,6 +1,7 @@
 # The chaos campaign (modules/workflow-chaos), reusable: builds the images once from this commit, runs the given
 # cells as parallel jobs, uploads each cell's report and logs, and (when asked) opens or updates an issue on failure.
-# Called by chaos-pr.yml (smoke), chaos-nightly.yml (full matrix) and chaos-soak.yml (weekly soak).
+# Called by chaos-pr.yml (smoke), chaos-nightly.yml (full matrix), chaos-soak.yml (weekly soak) and
+# chaos-continuous.yml (one cell after another, all day).
 # Reproduce any cell locally with: scripts/chaos/run.sh --cell <cell> --seed <seed> --duration <minutes>
 name: Chaos campaign (reusable)
 
@@ -27,6 +28,18 @@ on:
         description: run (one cell per job) or soak
         type: string
         default: run
+      burst:
+        description: starts sent at once, once a minute, on top of the rate
+        type: string
+        default: "0"
+      open-in-view:
+        description: leave Spring's open-in-view on in the embedded cells, as an application that says nothing has it
+        type: boolean
+        default: false
+      max-parallel:
+        description: cells that run at the same time
+        type: number
+        default: 20
       seed:
         description: the seed (empty = derived from the run id, printed in the log and the report)
         type: string
@@ -88,6 +101,7 @@ jobs:
     timeout-minutes: 300
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
       matrix:
         cell: ${{ fromJSON(inputs.cells) }}
     steps:
@@ -112,12 +126,14 @@ jobs:
           RATE: ${{ inputs.rate }}
           DRAIN: ${{ inputs.drain }}
           COMMAND: ${{ inputs.command }}
+          BURST: ${{ inputs.burst }}
+          CHAOS_OPEN_IN_VIEW: ${{ inputs.open-in-view && startsWith(matrix.cell, 'embedded-') }}
         run: |
-          echo "Reproduce: scripts/chaos/run.sh --cell $CELL --seed $SEED --duration $MINUTES --rate $RATE"
+          echo "Reproduce: CHAOS_OPEN_IN_VIEW=$CHAOS_OPEN_IN_VIEW scripts/chaos/run.sh --cell $CELL --seed $SEED --duration $MINUTES --rate $RATE --burst $BURST"
           if [ "$COMMAND" = soak ]; then
             python3 modules/workflow-chaos/campaign/campaign.py soak --seed "$SEED" --minutes "$MINUTES" --rate "$RATE" --drain "$DRAIN"
           else
-            python3 modules/workflow-chaos/campaign/campaign.py run --cell "$CELL" --seed "$SEED" --minutes "$MINUTES" --rate "$RATE" --drain "$DRAIN"
+            python3 modules/workflow-chaos/campaign/campaign.py run --cell "$CELL" --seed "$SEED" --minutes "$MINUTES" --rate "$RATE" --drain "$DRAIN" --burst "$BURST"
           fi
       - name: Summary
         if: always()
