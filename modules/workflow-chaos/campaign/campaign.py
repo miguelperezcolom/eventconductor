@@ -959,13 +959,17 @@ class Run:
     def count_live(self):
         with self.lock:
             recs = [r for r in self.procs.values() if r["acked"]]
-        live = 0
-        sample = recs if len(recs) < 2000 else random.sample(recs, 2000)
-        for r in sample:
-            p = self.process(r)
-            if not p or p.get("status") not in TERMINAL:
-                live += 1
-        return live
+        def live(some):
+            count = 0
+            for r in some:
+                p = self.process(r)
+                if not p or p.get("status") not in TERMINAL:
+                    count += 1
+            return count
+
+        # A sample tells that some are left, never that none is: an event the database went away under is delivered
+        # again after a minute, and the engines must still be there.
+        return (live(random.sample(recs, 2000)) if len(recs) > 2000 else 0) or live(recs)
 
     # -- reconciliation --------------------------------------------------------------------------------
     @staticmethod
