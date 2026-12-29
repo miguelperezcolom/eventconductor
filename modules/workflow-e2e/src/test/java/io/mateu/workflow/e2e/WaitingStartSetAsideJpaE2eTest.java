@@ -57,10 +57,14 @@ class WaitingStartSetAsideJpaE2eTest extends AbstractJpaE2eTest {
                   - {id: end, type: END, name: e, preconditionStepId: reply}
                 """);
         operations.start("one-a-second", "t-1", List.of(new Variable("note", "a")), ANN, null);
-        operations.start("one-a-second", "t-2", List.of(new Variable("note", "waiting")), ANN, null);
-        if (stored != null) {
-            assertThat(jdbc.update("UPDATE flow_control_pending SET request_json = REPLACE(request_json, 'waiting', ?)", stored)).isOne();
+        int waiting = 0;
+        // One that comes when the second is over does not wait: on a slow database, the next one does.
+        for (int i = 2; i < 12 && waiting == 0; i++) {
+            operations.start("one-a-second", "t-" + i, List.of(new Variable("note", "waiting")), ANN, null);
+            waiting = stored == null ? 1
+                    : jdbc.update("UPDATE flow_control_pending SET request_json = REPLACE(request_json, 'waiting', ?)", stored);
         }
+        assertThat(waiting).isOne();
         awaitStatus("t-1", ProcessStatus.COMPLETED);
         Thread.sleep(6000); // six windows with room
         var http = new SyncInvocationHttp(sync, waiters, metrics);

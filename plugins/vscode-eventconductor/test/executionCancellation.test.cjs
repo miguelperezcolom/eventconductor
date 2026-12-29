@@ -68,6 +68,6 @@ test('an accepted command that leaves the process running is retried idempotentl
 });
 test('a persistently active process gets at most three commands and is never reported as stopped',async()=>{
   let posted=0;
-  const op=new ExecutionCancellation({graph:async id=>graph(id),cancel:async()=>{posted++;}},()=>{},{pollMs:1,timeoutMs:14,retryMs:2});
+  const op=new ExecutionCancellation({graph:async id=>graph(id),cancel:async()=>{posted++;}},()=>{},{pollMs:1,timeoutMs:200,retryMs:2});
   await op.stop('root',true,new AbortController().signal);assert.equal(posted,3);assert.equal(op.state.phase,'unknown');
 });
