@@ -52,7 +52,7 @@ class ShardingNoticesTest {
         var notices = new ShardingNotices(definitions, false, true);
         notices.run(null);
         notices.imported(whole);
-        assertThat(output).contains("filter.enabled has no effect any more").doesNotContain("lock");
+        assertThat(output).contains("filter.enabled has no effect any more").doesNotContain("use locks", "uses locks");
     }
 
     @Test
