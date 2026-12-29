@@ -100,6 +100,19 @@ public class MongoLockService implements LockService {
     }
 
     @Override
+    public List<Outcome> acquireAll(List<Request> requests, String processId) {
+        var ids = requests.stream().sorted(TOGETHER).map(request -> id(request.lockName(), request.lockKey()))
+                .distinct().toList();
+        return holdingEach(ids, () -> acquireEach(requests, processId));
+    }
+
+    /** Runs {@code action} holding the mutex of every one of these locks, taken in the order given. */
+    private <T> T holdingEach(List<String> ids, java.util.function.Supplier<T> action) {
+        return ids.isEmpty() ? action.get()
+                : mutex.with(ids.get(0), () -> holdingEach(ids.subList(1, ids.size()), action));
+    }
+
+    @Override
     public Outcome tryAcquire(String lockName, String lockKey, String processId) {
         var id = id(lockName, lockKey);
         return mutex.with(id, () -> {

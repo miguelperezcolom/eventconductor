@@ -70,6 +70,11 @@ public class InMemoryLockService implements LockService {
     }
 
     @Override
+    public synchronized List<Outcome> acquireAll(List<Request> requests, String processId) {
+        return acquireEach(requests, processId);
+    }
+
+    @Override
     public synchronized Outcome tryAcquire(String lockName, String lockKey, String processId) {
         String id = id(lockName, lockKey);
         Holder current = held.get(id);

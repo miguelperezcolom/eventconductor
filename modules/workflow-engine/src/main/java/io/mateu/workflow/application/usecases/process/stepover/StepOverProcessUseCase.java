@@ -533,21 +533,38 @@ public class StepOverProcessUseCase {
         if (process.getStatus() != ProcessStatus.RUNNING) {
             return admitted;
         }
-        for (var stepExecution : inTheOrderTheyTakeTheirLocks(process, stepExecutions)) {
-            if (LockSections.waitsItsTurn(stepExecution, process,
-                    io.mateu.workflow.domain.services.StepExecutions.current(stepExecutions))) {
-                continue;
+        var waiting = inTheOrderTheyTakeTheirLocks(process, stepExecutions);
+        while (true) {
+            // Those whose turn it is, at once; one that is admitted can make it the turn of others.
+            var current = io.mateu.workflow.domain.services.StepExecutions.current(stepExecutions);
+            var now = new java.util.LinkedHashMap<StepExecution, LockService.Request>();
+            for (var stepExecution : waiting) {
+                var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
+                var key = waitedKey(step, stepExecution, process);
+                if (key != null && !LockSections.waitsItsTurn(stepExecution, process, current)) {
+                    now.put(stepExecution, new LockService.Request(lockName(step, stepExecution), key, stepExecution.id()));
+                }
             }
-            var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
-            var key = waitedKey(step, stepExecution, process);
+            if (now.isEmpty()) {
+                return admitted;
+            }
+            waiting.removeAll(now.keySet());
             // Reentrant, and idempotent for a process already queued: still busy, nothing changes.
-            if (key != null && lockService.acquire(lockName(step, stepExecution), key, process.getId(),
-                    stepExecution.id()) == LockService.Outcome.ACQUIRED) {
-                stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
-                admitted.add(stepExecution);
+            var outcomes = acquireTogether(List.copyOf(now.values()), process.getId()).iterator();
+            for (var stepExecution : now.keySet()) {
+                if (outcomes.next() == LockService.Outcome.ACQUIRED) {
+                    stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
+                    admitted.add(stepExecution);
+                }
             }
         }
-        return admitted;
+    }
+
+    private List<LockService.Outcome> acquireTogether(List<LockService.Request> requests, String processId) {
+        return requests.size() == 1
+                ? List.of(lockService.acquire(requests.get(0).lockName(), requests.get(0).lockKey(), processId,
+                        requests.get(0).stepExecutionId()))
+                : lockService.acquireAll(requests, processId);
     }
 
     /** The parked LOCK steps; of those that take their lock again, the ones inside another's section go after it. */
@@ -629,6 +646,7 @@ public class StepOverProcessUseCase {
      */
     private List<LockService.Grant> resolveLockSteps(Process process, List<StepExecution> stepsToSave) {
         var grants = new ArrayList<LockService.Grant>();
+        var together = new java.util.LinkedHashMap<StepExecution, LockService.Request>();
         for (var stepExecution : stepsToSave) {
             if (!justStarted(stepExecution)) {
                 continue;
@@ -657,18 +675,33 @@ public class StepOverProcessUseCase {
                 continue;
             }
             if (isLock) {
-                var outcome = lockService.acquire(name, key, process.getId(), stepExecution.id());
-                if (outcome == LockService.Outcome.ACQUIRED) {
-                    stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
-                } else {
-                    stepExecution.markWaitingOnLock();
-                }
+                together.put(stepExecution, new LockService.Request(name, key, stepExecution.id()));
             } else {
+                if (together.values().stream().anyMatch(r -> r.lockName().equals(name) && r.lockKey().equals(key))) {
+                    takeAtOnce(process, together); // a LOCK of this same lock comes before its UNLOCK
+                }
                 lockService.release(name, key, process.getId()).ifPresent(grants::add);
                 stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
             }
         }
+        takeAtOnce(process, together);
         return grants;
+    }
+
+    /** Takes the lock of each of these LOCK steps, or queues for it; and empties the map. */
+    private void takeAtOnce(Process process, java.util.Map<StepExecution, LockService.Request> locks) {
+        if (locks.isEmpty()) {
+            return;
+        }
+        var outcomes = acquireTogether(List.copyOf(locks.values()), process.getId()).iterator();
+        for (var stepExecution : locks.keySet()) {
+            if (outcomes.next() == LockService.Outcome.ACQUIRED) {
+                stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
+            } else {
+                stepExecution.markWaitingOnLock();
+            }
+        }
+        locks.clear();
     }
 
     /**
@@ -915,9 +948,10 @@ public class StepOverProcessUseCase {
     /**
      * Before a compensation of a failed process starts: the process has the locks its work was done under. It keeps
      * them while it rolls back; but one that had ended, or had nothing to undo yet, let them go, and work that was
-     * still at a worker, was cancelled or timed out can be reported done after that. It takes them again, in the order its flow does, so that two
-     * processes never wait for each other; while one is another process's it queues for it, and the rollback goes on
-     * when it is granted ({@link #wake}). A rollback that had ended is under way again meanwhile: ERROR.
+     * still at a worker, was cancelled or timed out can be reported done after that. It takes them again as its flow does:
+     * one inside another's section after that one, those of parallel branches all at once, with a place in the queue
+     * of each. In any other way it and a process of the same definition could wait for each other. While one is
+     * another process's the rollback waits, and it goes on when it is granted ({@link #wake}). A rollback that had ended is under way again meanwhile: ERROR.
      *
      * <p>To be called holding the process's own lock.
      *
@@ -937,15 +971,73 @@ public class StepOverProcessUseCase {
             // Before it queues: a step-over of a process that ended drops it from every queue.
             processRepository.save(process.withStatus(ProcessStatus.ERROR));
         }
-        for (var lock : locks) {
-            if (lockService.acquire(lock.name(), lock.key(), processId, null) != LockService.Outcome.ACQUIRED) {
+        var has = new java.util.HashSet<NamedLock>();
+        var queued = new java.util.HashSet<NamedLock>();
+        while (true) {
+            var ask = locksToTakeNow(process, stepExecutions, locks, has);
+            ask.removeAll(queued);
+            if (ask.isEmpty()) {
+                return !queued.isEmpty();
+            }
+            var outcomes = acquireTogether(ask.stream()
+                    .map(lock -> new LockService.Request(lock.name(), lock.key(), null)).toList(), processId).iterator();
+            for (var lock : ask) {
+                if (outcomes.next() == LockService.Outcome.ACQUIRED) {
+                    has.add(lock);
+                    continue;
+                }
+                queued.add(lock);
                 recordOnce("undoes-under:" + lock.name() + ":" + lock.key() + ":" + (unit == null ? processId : unit.getId()),
                         process, unit == null ? null : unit.getId(), "The rollback waits for " + labels(List.of(lock))
                                 + ", which another process has now, before it undoes what this process did under it.");
-                return true;
             }
         }
-        return false;
+    }
+
+    /**
+     * Of the locks a rollback needs and does not have, the ones it asks for now: the processLock before any other,
+     * and none that its flow takes later than another one still missing: inside its section, or on a parallel branch
+     * after something else.
+     */
+    private List<NamedLock> locksToTakeNow(Process process, List<StepExecution> stepExecutions, List<NamedLock> locks,
+                                           java.util.Set<NamedLock> has) {
+        var missing = locks.stream().filter(lock -> !has.contains(lock)).toList();
+        var processLock = processLockOf(process);
+        if (missing.isEmpty() || processLock != null && missing.get(0).name().equals(processLock.name())
+                && missing.get(0).key().equals(processLock.key())) {
+            return new ArrayList<>(missing.stream().limit(1).toList());
+        }
+        var current = io.mateu.workflow.domain.services.StepExecutions.current(stepExecutions);
+        var steps = new java.util.LinkedHashMap<StepExecution, NamedLock>();
+        LockSections.held(process, current).forEach(execution -> {
+                    var step = pojoFromJson(execution.getStepJson(), Step.class);
+                    var key = LockSections.keyOf(step, execution, process);
+                    if (key != null && missing.contains(new NamedLock(lockName(step, execution), key, false))) {
+                        steps.put(execution, new NamedLock(lockName(step, execution), key, false));
+                    }
+                });
+        var now = new java.util.LinkedHashSet<NamedLock>();
+        steps.forEach((execution, lock) -> {
+            if (steps.entrySet().stream().noneMatch(other -> !other.getValue().equals(lock)
+                    && LockSections.isInside(execution, other.getKey(), process, current))) {
+                now.add(lock);
+            }
+        });
+        // Only those that start together with the first one taken: the others the flow asks for later.
+        var first = steps.entrySet().stream().filter(e -> now.contains(e.getValue())).findFirst().orElse(null);
+        if (first != null) {
+            var starts = preconditionsOf(first.getKey());
+            now.removeIf(lock -> steps.entrySet().stream().noneMatch(e -> e.getValue().equals(lock)
+                    && preconditionsOf(e.getKey()).equals(starts)));
+        }
+        // Each inside the other's section, in a loop: one at a time, as they were taken.
+        return new ArrayList<>(now.isEmpty() ? missing.subList(0, 1) : now);
+    }
+
+    /** The steps a step starts after: two with the same ones start together. */
+    private static java.util.Set<String> preconditionsOf(StepExecution execution) {
+        return new java.util.HashSet<>(pojoFromJson(execution.getStepJson(), Step.class).resolvedPreconditions().stream()
+                .map(io.mateu.workflow.domain.aggregates.Precondition::stepId).toList());
     }
 
     /**
@@ -1091,8 +1183,8 @@ public class StepOverProcessUseCase {
     }
 
     /**
-     * Whether a failed process has a compensation to start, and this lock is the one it waits for: it has those that
-     * its flow takes before. Given one it is to take later, or not at all, it lets it go: with that one in hand while
+     * Whether a failed process has a compensation to start, and this lock is one it waits for: it has those that
+     * its flow takes before ({@link #locksToTakeNow}). Given one it is to take later, or not at all, it lets it go: with that one in hand while
      * it waits for an earlier one, it could be what the holder of that one waits for.
      */
     private boolean rollbackWaitsFor(LockService.Grant grant) {
@@ -1106,15 +1198,11 @@ public class StepOverProcessUseCase {
             return false;
         }
         var held = lockService.heldBy(grant.processId());
-        for (var lock : locksToUndoUnder(process, stepExecutions)) {
-            if (lock.name().equals(grant.lockName()) && lock.key().equals(grant.lockKey())) {
-                return true;
-            }
-            if (!held.contains(new LockService.Held(lock.name(), lock.key()))) {
-                return false;
-            }
-        }
-        return false;
+        var locks = locksToUndoUnder(process, stepExecutions);
+        var granted = new NamedLock(grant.lockName(), grant.lockKey(), false);
+        var has = locks.stream().filter(lock -> !lock.equals(granted)
+                && held.contains(new LockService.Held(lock.name(), lock.key()))).collect(java.util.stream.Collectors.toSet());
+        return locksToTakeNow(process, stepExecutions, locks, has).contains(granted);
     }
 
     /** Whether the step a lock was granted to ended, or was reset, without it. A completed one already took it. */
