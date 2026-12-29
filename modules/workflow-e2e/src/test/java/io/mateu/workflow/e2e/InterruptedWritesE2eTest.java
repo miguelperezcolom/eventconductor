@@ -321,6 +321,9 @@ class InterruptedWritesE2eTest extends AbstractE2eTest {
         var past = new Date(0);
         var staged = new Document("outboxStaged.0", new Document("$exists", true));
         var pending = new Document("status", "Pending");
+        // The engine's own threads deliver too, and the reads below are not one: an event whose handler stages the next
+        // one between two of them is seen in neither. Quiet is what stays so.
+        int quiet = 0;
         for (long until = System.nanoTime() + 5_000_000_000L; System.nanoTime() < until; ) {
             for (var collection : List.of("ec_process", "ec_step_execution")) {
                 mongo.getCollection(collection).updateMany(staged,
@@ -340,9 +343,13 @@ class InterruptedWritesE2eTest extends AbstractE2eTest {
                     && mongo.getCollection("ec_step_execution").countDocuments(staged) == 0
                     && mongo.getCollection("ec_outbox").countDocuments(pending) == 0
                     && answers.isEmpty()) {
-                return;
+                if (++quiet == 5) {
+                    return;
+                }
+            } else {
+                quiet = 0;
             }
-            if (retrying) {
+            if (retrying || quiet > 0) {
                 java.util.concurrent.locks.LockSupport.parkNanos(20_000_000);
             }
         }
