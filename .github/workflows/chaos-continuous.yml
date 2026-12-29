@@ -1,0 +1,44 @@
+# All day: every cell, one after another on a single runner, 20 minutes each with faults, a burst of starts every minute
+# and, in the embedded cells, Spring's open-in-view as an application ships it. A round takes about 5 hours. The next
+# one waits in the concurrency group for it to end, so the schedule only has to come often enough to keep one waiting
+# (GitHub may start it hours late); a later one takes its place, and shows as cancelled without having run.
+# A failure opens or updates the `chaos` issue with the seed. It gates nothing.
+name: Chaos continuous load
+
+on:
+  schedule:
+    - cron: "7 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      cells:
+        description: JSON list of cells (empty = all)
+        required: false
+      minutes:
+        description: minutes of load per cell
+        default: "20"
+      seed:
+        description: seed (empty = from the run id)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chaos-continuous
+  cancel-in-progress: false
+
+jobs:
+  round:
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/chaos-run.yml
+    with:
+      cells: ${{ inputs.cells || '["kafka-postgres","embedded-postgres","kafka-mariadb","embedded-mongo","kafka-oracle","embedded-mariadb","kafka-postgres-secure","embedded-oracle","embedded-postgres-secure","embedded-h2"]' }}
+      minutes: ${{ inputs.minutes || '20' }}
+      drain: "15"
+      burst: "20"
+      open-in-view: true
+      max-parallel: 1
+      seed: ${{ inputs.seed || '' }}
+      report-issue: ${{ github.event_name == 'schedule' }}
