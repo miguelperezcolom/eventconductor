@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.63.0] - 2026-12-30
+
+### Changed
+
+- **The engine reads the steps of a process less often.** It reads them once for each step that changes, instead of up
+  to four times: 26 reads instead of 48 for the saga we measured. With Kafka and PostgreSQL on one machine, that gives about 8% more processes per second in
+  sequential workflows and about 6% more in sagas. There is nothing to configure.
+
 ## [2.62.0] - 2026-12-29
 
 ### Upgrade notes
