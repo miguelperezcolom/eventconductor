@@ -82,8 +82,8 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         if (stepExecution.getInvocationId() != null && (!java.util.Objects.equals(e.invocationId(), stepExecution.getInvocationId())
                 || !e.status().name().equals(stepExecution.getStatus().name()))) return;
         if (TaskStatus.REVIEW_REQUIRED.equals(e.status())) {
-            var process = processRepository.findById(stepExecution.getProcessId()).orElseThrow();
-            processRepository.save(process.withStatus(ProcessStatus.PAUSED).withPausedAt(io.mateu.workflow.time.EngineClock.now()));
+            var reviewed = processRepository.findById(stepExecution.getProcessId()).orElseThrow();
+            processRepository.save(reviewed.withStatus(ProcessStatus.PAUSED).withPausedAt(io.mateu.workflow.time.EngineClock.now()));
             if (stepExecution.getAgentHoldReason() != null)
                 downstreamEventPublisher.publish(stepExecution.cancellation(),
                         stepExecution.topic());
@@ -91,10 +91,12 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         }
         // A parallel branch can report failure while an agent is under review. Hold the entire
         // saga before spending retries or starting compensations in any branch.
-        if (stepExecutionRepository.findByProcessId(stepExecution.getProcessId()).stream()
-                .anyMatch(step -> step.getStatus() == StepExecutionStatus.REVIEW_REQUIRED)) return;
+        var process = processRepository.findById(stepExecution.getProcessId()).orElseThrow();
+        var executions = stepExecutionRepository.findByProcess(process);
+        if (executions.stream().anyMatch(step -> step.getStatus() == StepExecutionStatus.REVIEW_REQUIRED)) return;
 
-        if (TaskStatus.ERROR.equals(e.status()) || TaskStatus.TIMEOUT.equals(e.status())) {
+        boolean failure = TaskStatus.ERROR.equals(e.status()) || TaskStatus.TIMEOUT.equals(e.status());
+        if (failure) {
             // The event says what the step was when it was emitted; only the step's status NOW says
             // whether the failure still stands. Events are delivered at least once, so a redelivered
             // ERROR/TIMEOUT can arrive after its retry already ran — the step is RUNNING again, or
@@ -135,13 +137,15 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             // everything from persisted state, so running them again is harmless.
         }
 
-        // Load the process's steps once and reuse them for the status recompute and the saga
-        // rollback decision — neither mutates the step set, so a single terminal event no longer
-        // reloads it twice over. Step-over deliberately reloads under its own lock: it is the one
+        // The process's steps are loaded once and reused for the check above, the status recompute, the
+        // group recovery and the saga rollback decision — none mutates the step set, so a single event
+        // no longer reloads it four times over. What a failure did above may have, so there they are
+        // read again. Step-over deliberately reloads under its own lock: it is the one
         // that dispatches, so it must read the authoritative view.
         var processId = stepExecution.getProcessId();
-        var process = processRepository.findById(processId).orElseThrow();
-        var executions = stepExecutionRepository.findByProcess(process);
+        if (failure || stepExecutionRepository.sharesInstances()) {
+            executions = stepExecutionRepository.findByProcess(process);
+        }
 
         // A failure in a parallel branch was held, including its retry decision, while an
         // agent needed review. Resume that decision before considering saga compensation.
@@ -199,7 +203,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         }
         // A failed step group recovers before anything else moves: its live steps are cancelled and its
         // completed ones compensated, so the step-over below finds it recovered and starts its route.
-        if (recoverGroups(processId)) {
+        if (recoverGroups(processId, executions)) {
             executions = stepExecutionRepository.findByProcess(processRepository.findById(processId).orElseThrow());
             executions = recompute(processId, executions);
         }
@@ -220,9 +224,17 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
      * group still has running or waiting, then starts at most one compensation of its completed steps (or the
      * fallback of one that failed).
      *
+     * @param known the steps as the caller has just read them. They are enough to tell that no group has failed,
+     *              which is nearly always: a failure they do not show yet has its own event. Once one has, the
+     *              steps are read again, since another event may have started one of them meanwhile.
      * @return whether anything changed, so the caller reads the steps again
      */
-    private boolean recoverGroups(String processId) {
+    private boolean recoverGroups(String processId, List<StepExecution> known) {
+        if (!stepExecutionRepository.sharesInstances()
+                && io.mateu.workflow.domain.services.StepGroups.failures(
+                        io.mateu.workflow.domain.services.StepExecutions.current(known)).isEmpty()) {
+            return false;
+        }
         boolean changed = false;
         for (int round = 0; round < 3; round++) {
             var process = processRepository.findById(processId).orElseThrow();
@@ -297,6 +309,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     private boolean cleanUpAbandonedBranches(String processId) {
         for (int round = 0; round < 2; round++) {
             var process = processRepository.findById(processId).orElseThrow();
+            if (!io.mateu.workflow.domain.services.AbandonedBranchService.mayCleanUp(process)) {
+                return false; // told by the process alone: its steps are not read for it
+            }
             var executions = stepExecutionRepository.findByProcess(process);
             var plan = abandonedBranchService.decide(process, executions);
             if (plan.isEmpty()) {

@@ -73,8 +73,13 @@ public class AbandonedBranchService {
     private static final Set<StepExecutionStatus> LIVE = Set.of(StepExecutionStatus.CREATED, StepExecutionStatus.PENDING,
             StepExecutionStatus.RUNNING, StepExecutionStatus.AWAITING_RETRY, StepExecutionStatus.WAITING_ON_LOCK);
 
+    /** Whether there can be anything to clean up: a process that failed is rolled back instead. */
+    public static boolean mayCleanUp(Process process) {
+        return process.getStatus() == ProcessStatus.RUNNING || process.getStatus() == ProcessStatus.COMPLETED;
+    }
+
     public Plan decide(Process process, List<StepExecution> executions) {
-        if (process.getStatus() != ProcessStatus.RUNNING && process.getStatus() != ProcessStatus.COMPLETED) {
+        if (!mayCleanUp(process)) {
             return Plan.NOTHING;
         }
         var current = StepExecutions.current(executions);
