@@ -132,7 +132,8 @@ public final class ManagedSchema {
      * creating it and its first migration — still fails, with Flyway's own message, once the wait is over.
      *
      * <p>The interleaving: this replica finds no history table; the other creates it; this one then finds the
-     * schema not empty (that table), so it baselines, and its baseline finds the table there and empty.
+     * schema not empty (that table), so it baselines, and its baseline finds the table there and empty. Or no longer
+     * empty, when the other one's migrations were committed just before: the next try finds the history and goes on.
      */
     static <T> T waitingForAnotherReplica(java.util.function.Supplier<T> migrate, String engine, String historyTable,
                                           java.time.Duration wait) {
@@ -143,7 +144,9 @@ public final class ManagedSchema {
                 return migrate.get();
             } catch (org.flywaydb.core.api.FlywayException e) {
                 var message = String.valueOf(e.getMessage());
-                if (!message.contains("already exists, and is empty") || System.nanoTime() > deadline) {
+                var creating = message.contains("already exists, and is empty")
+                        || message.contains("as it already contains migrations");
+                if (!creating || System.nanoTime() > deadline) {
                     throw e;
                 }
                 log.info("EventConductor {} schema: another instance is creating it ({}); waiting {} ms.",

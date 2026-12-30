@@ -649,8 +649,10 @@ class Run:
                 # The approval resumes the step, after which no address change is accepted: send it only once the
                 # change is known to be in. (The soak sent it after a change whose answer was lost, and then reported
                 # the address the driver never got in as an update the engine did not apply.)
+                # A 202 is not that: it is recorded, and still has to be applied or refused. The next round asks again
+                # with the same key, and gets the 200 once it is.
                 c2 = None
-                if c1 is not None and 200 <= c1 < 300:
+                if c1 == 200:
                     c2, _ = self.api.call("POST", f"/processes/{rec['id']}/updates/approveShipping", {"by": "chaos"},
                                           headers={"Idempotency-Key": f"{rec['key']}-ok-{n}"}, tries=2)
                 if 409 in (c1, c2):

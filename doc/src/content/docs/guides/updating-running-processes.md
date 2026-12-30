@@ -139,7 +139,7 @@ By business key: `POST /workflow/api/processes/by-key/updates/changeAddress?busi
 | Answer | When |
 |---|---|
 | `200` | Applied; `result` is the reply, verbatim JSON |
-| `202` + `Location` | The wait ran out first (`Prefer: wait=N`, capped by `workflow.sync.max-deadline-ms`; default `workflow.sync.default-deadline-ms`). The update is recorded and **still completes**; read it at `Location` (`GET /workflow/api/updates/{id}`, `Prefer: wait=N` long-polls) |
+| `202` + `Location` | The wait ran out first (`Prefer: wait=N`, capped by `workflow.sync.max-deadline-ms`; default `workflow.sync.default-deadline-ms`). The update is recorded and **not applied yet**: it still gets its answer, and that can be a refusal if the process moves on meanwhile. Before sending anything that depends on it, read it at `Location` (`GET /workflow/api/updates/{id}`, `Prefer: wait=N` long-polls) |
 | `400` `INVALID_PAYLOAD` | Not JSON, not what `accepts` allows, or over the input limits — nothing recorded |
 | `404` | No such process, or its definition version declares no such update |
 | `409` `NOT_ACCEPTING` | The process is not accepting it now (the detail says why) |

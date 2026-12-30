@@ -36,6 +36,22 @@ class ManagedSchemaConcurrentStartTest {
     }
 
     @Test
+    void aReplicaThatFindsTheMigrationsOfTheOtherAlreadyThereTriesAgain() {
+        var calls = new AtomicInteger();
+
+        var result = ManagedSchema.waitingForAnotherReplica(() -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new FlywayException("Unable to baseline schema history table \"WORKFLOW\".\"flyway_credentials_history\""
+                        + " as it already contains migrations.");
+            }
+            return "migrated";
+        }, "credentials", "flyway_credentials_history", Duration.ofSeconds(30));
+
+        assertThat(result).isEqualTo("migrated");
+        assertThat(calls).hasValue(2);
+    }
+
+    @Test
     void anyOtherFailureIsNotRetried() {
         var calls = new AtomicInteger();
 

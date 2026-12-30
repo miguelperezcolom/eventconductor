@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Finding the live steps of a process stays fast on PostgreSQL with millions of finished steps.** The query always goes
   in by the process now, whatever the statistics of the table say.
+- **Several nodes started at once on an empty database all start.** One of them could stop with "Unable to baseline schema
+  history table" when another created the schema at that very moment. Starting it again was enough.
 
 ### Added
 
