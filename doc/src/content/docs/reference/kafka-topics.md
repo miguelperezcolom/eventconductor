@@ -242,6 +242,8 @@ Up to and including 2.32.0, the engine's batch consumers ran with Spring Kafka's
 | Forms engine (`forms-standalone-app`) | `forms-engine-group` | `downstream` |
 | Rule runtime (`rule-standalone-app`) | `rule-engine-group` | `downstream` |
 
+In a **sharded** fleet these names have to be different in each shard: see [Consumer groups: one set per shard](/guides/sharding/#consumer-groups-one-set-per-shard).
+
 The orchestrator's two groups are separate on purpose: one group whose members subscribe to different topics is assigned per topic by the default range assignor, and with mixed subscriptions it leaves partitions with no consumer at all.
 
 Multiple orchestrator instances in the same group share the load: events are keyed by process, so the consumer group gives each process's partition to exactly one instance (a single writer per process), fenced by an optimistic-locking version on the aggregates. The singleton background jobs (timeout scan, cron) still coordinate through a short-lived database advisory lock; see the [configuration reference](/reference/configuration/#distributed-locking).

@@ -29,6 +29,8 @@ spec:
             # otherwise land on the plain `upstream` topic and never reach the owning shard.
             - name: SPRING_CLOUD_STREAM_BINDINGS_UPSTREAM_DESTINATION
               value: "upstream-SHARD"
+            - name: SPRING_CLOUD_STREAM_BINDINGS_CONSUMEWORKEREVENTIN0_GROUP
+              value: "worker-group-SHARD"
             - name: BENCH_OPTS
               value: >-
                 -Dbench.role=worker

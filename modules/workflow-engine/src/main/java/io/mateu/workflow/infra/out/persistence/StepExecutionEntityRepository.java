@@ -12,9 +12,28 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
     List<StepExecutionEntity> findAllByProcessIdOrderByOrder(String processId);
     List<StepExecutionEntity> findAllByProcessIdInOrderByOrder(java.util.Collection<String> processIds);
     List<StepExecutionEntity> findAllByStatusIn(List<String> statuses);
-    List<StepExecutionEntity> findAllByProcessIdAndStatusIn(String processId, List<String> statuses);
+
+    /**
+     * The steps of one process in these statuses. The {@code coalesce} changes nothing in the answer: it keeps the
+     * database from using {@code idx_step_exec_status} here. Live steps are so few among the finished ones that
+     * PostgreSQL's statistics often do not show any, and then it reads every live step of the database, and the
+     * entries of those that finished since the last vacuum, to find those of one process: 56 ms instead of 0.1,
+     * measured with 2.4 million steps, coming and going with each ANALYZE. A process has few steps; its id is enough.
+     */
+    @Query("select s from StepExecutionEntity s where s.processId = :processId and coalesce(s.status, '') in :statuses")
+    List<StepExecutionEntity> findAllByProcessIdAndStatusIn(@Param("processId") String processId,
+                                                            @Param("statuses") List<String> statuses);
     List<StepExecutionEntity> findAllByStatusInAndDeadlineAtLessThanEqual(List<String> statuses, LocalDateTime deadline);
-    List<StepExecutionEntity> findAllByProcessIdAndStatusInAndDeadlineAtLessThanEqual(String processId, List<String> statuses, LocalDateTime deadline);
+
+    /** As above, for the ones that are due. */
+    @Query("""
+            select s from StepExecutionEntity s where s.processId = :processId
+              and coalesce(s.status, '') in :statuses and s.deadlineAt <= :deadline
+            """)
+    List<StepExecutionEntity> findAllByProcessIdAndStatusInAndDeadlineAtLessThanEqual(@Param("processId") String processId,
+                                                                                    @Param("statuses") List<String> statuses,
+                                                                                    @Param("deadline") LocalDateTime deadline);
+
     List<StepExecutionEntity> findAllByStatusAndAwaitingMessageNameAndAwaitingCorrelationKey(String status, String messageName, String correlationKey);
 
     /**

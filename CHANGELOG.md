@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.63.1] - 2026-12-30
+
+### Upgrade notes
+
+- **Sharded fleets: give each shard consumer groups of its own.** A restart in one shard then never pauses the
+  others. Follow [the steps in the sharding guide](https://eventconductor.mateu.io/guides/sharding/#consumer-groups-one-set-per-shard):
+  a new group name on its own reads old messages again. Installations without shards have nothing to do.
+
+### Fixed
+
+- **Finding the live steps of a process stays fast on PostgreSQL with millions of finished steps.** The query always goes
+  in by the process now, whatever the statistics of the table say.
+- **Several nodes started at once on an empty database all start.** One of them could stop with "Unable to baseline schema
+  history table" when another created the schema at that very moment. Starting it again was enough.
+
+### Added
+
+- **The engine warns at startup when a shard uses the default consumer groups.** The sharding guide and the example manifests
+  now give each shard its own.
+
 ## [2.63.0] - 2026-12-30
 
 ### Changed

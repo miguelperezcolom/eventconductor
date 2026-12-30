@@ -110,6 +110,54 @@ key. The engine warns about this at startup rather than refusing to start, becau
 opt-in like everything else here — but a sharded fleet without it is one redelivery away from that.
 :::
 
+## Consumer groups: one set per shard
+
+Give each shard **consumer groups of its own**, as you give it topics of its own. That keeps the shards independent:
+Kafka rebalances a group as a whole, so with separate groups you can restart or scale one shard without touching the others.
+
+```bash
+SPRING_CLOUD_STREAM_BINDINGS_CONSUMEOUTBOXIN0_GROUP=orchestrator-outbox-a
+SPRING_CLOUD_STREAM_BINDINGS_CONSUMEUPSTREAMIN0_GROUP=orchestrator-upstream-a
+SPRING_CLOUD_STREAM_BINDINGS_CONSUMEMESSAGESIN0_GROUP=orchestrator-messages-a
+```
+
+Do the same with everything else that reads the topics of one shard: its workers, its forms and rule engines, and the built-in
+workers if you gave them topics per shard. If you scale by lag (KEDA, for instance), put the new names there too.
+The engine warns at startup when a shard still has the default names.
+
+### Changing the groups of a fleet that is already running
+
+A group with a new name knows nothing of what the old one had read, and it starts at the **oldest** message Kafka
+keeps. So give it the exact position of the old one before anything reads with it. One shard at a time:
+
+1. **Stop everything that reads the topics of that shard**: its engine nodes, and its workers. What arrives
+   meanwhile waits in the topics.
+2. **Copy the position of each group whose name changes.** For the outbox of shard `a`:
+
+   ```bash
+   # from the old group, only the lines of this shard's topic: topic,partition,offset
+   kafka-consumer-groups.sh --bootstrap-server kafka:9092 --describe --group orchestrator-outbox \
+     | awk '$2 == "outbox-a" && $4 != "-" {print $2 "," $3 "," $4}' > outbox-a.csv
+
+   kafka-consumer-groups.sh --bootstrap-server kafka:9092 --execute \
+     --group orchestrator-outbox-a --reset-offsets --from-file outbox-a.csv
+   ```
+
+   Repeat it for each of the others that you rename:
+
+   | Topic | Old group | New group |
+   |---|---|---|
+   | `upstream-a` | `orchestrator-upstream` | `orchestrator-upstream-a` |
+   | `downstream-a`, or the topics of your workers | the group of the workers | one per shard |
+   | `messages` | the one it had | `orchestrator-messages-a`. If it was already one per shard, leave it as it is |
+
+   If a file comes out empty, the old group has read nothing from that topic, and there is nothing to copy.
+
+3. **Check it**: `--describe` of each new group shows the same `CURRENT-OFFSET` as the old one, for every partition.
+4. **Start the nodes and the workers with the new names.** They go on from where the old ones stopped.
+
+Do not go back in time instead (`--to-datetime`, `--to-earliest`): the workers would repeat tasks they have already done.
+
 ## Scaling hot
 
 The **shard registry** is the list of shards currently accepting new processes, and it is the only
