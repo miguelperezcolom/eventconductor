@@ -1,0 +1,3 @@
+#!/bin/bash
+# x <server|all> <command>: runs it there
+source "$(dirname "$0")/lib.sh"; n=$1; shift; if [ $n = all ]; then for h in $(names); do (on $h "$@" 2>&1 | sed "s/^/$h: /") & done; wait; else on $n "$@"; fi

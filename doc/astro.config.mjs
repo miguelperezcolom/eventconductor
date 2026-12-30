@@ -41,7 +41,7 @@ export default defineConfig({
 				{
 					tag: 'script',
 					attrs: { type: 'module' },
-					content: `import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs'; mermaid.initialize({ startOnLoad: true });`,
+					content: `import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs'; mermaid.initialize({ startOnLoad: true, deterministicIds: true });`,
 				},
 			],
 			description: 'Production-grade, event-driven workflow orchestration for the Java/Spring ecosystem.',
@@ -60,6 +60,8 @@ export default defineConfig({
 						{ label: 'Deployment Modes', slug: 'guides/deployment-modes' },
 						{ label: 'Architecture', slug: 'guides/architecture' },
 						{ label: 'Performance', slug: 'guides/performance' },
+						{ label: 'Tuning for throughput', slug: 'guides/tuning' },
+						{ label: 'Why you can trust it', slug: 'guides/why-trust' },
 						{ label: 'Reliability', slug: 'guides/reliability' },
 						{
 							label: 'Quality and Testing',
