@@ -179,6 +179,27 @@ class StepExecutionStatusUpdatedEventHandlerTest {
         verify(workflowMetrics).compensationTriggered("wd-1");
     }
 
+    /** A step of a failed group starts its next pass between this event's read of the steps and its recovery. */
+    @Test
+    void aPassThatStartsWhileItsGroupFailsIsCancelled() {
+        var group = new StepGroup("g", "G", null, 0, "offer", null, null);
+        var failed = se(0, 0, false, null)
+                .withStepJson(JsonSerializer.toJson(step(0, false, null).withGroup("g").withGroupSpec(group)));
+        var nextPass = StepExecution.builder().id("se-2").processId("p-1").workflowDefinitionId("wd-1").stepId("s2")
+                .stepJson(JsonSerializer.toJson(step(0, false, null).withId("s2").withGroup("g").withGroupSpec(group)))
+                .status(StepExecutionStatus.CREATED).variables(List.of()).build();
+        var steps = new java.util.ArrayList<>(List.of(failed));
+        when(stepExecutionRepository.findById("se-1")).thenReturn(Optional.of(failed));
+        when(stepExecutionRepository.findByProcess(proc)).thenAnswer(call -> List.copyOf(steps));
+        doAnswer(call -> steps.contains(nextPass) || steps.add(nextPass))
+                .when(processUpdateUseCase).handle(any(), any());
+
+        handler.handle(new StepExecutionStatusChanged("se-1", TaskStatus.ERROR, List.of()));
+
+        assertThat(nextPass.getStatus()).isEqualTo(StepExecutionStatus.CANCELLED);
+        verify(stepExecutionRepository).save(nextPass);
+    }
+
     /** Two deliveries at once, over a store that gives both the same instances (MongoDB, memory). */
     @Test
     void aCompensationTwoDeliveriesDecidedIsStartedOnce() {

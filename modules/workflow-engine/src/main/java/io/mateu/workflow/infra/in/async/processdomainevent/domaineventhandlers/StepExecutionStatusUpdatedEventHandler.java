@@ -224,13 +224,15 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
      * group still has running or waiting, then starts at most one compensation of its completed steps (or the
      * fallback of one that failed).
      *
-     * @param known the steps as the caller has just read them. They are enough to tell that there is nothing to
-     *              recover, which is nearly always; what is done is decided on steps read for it.
+     * @param known the steps as the caller has just read them. They are enough to tell that no group has failed,
+     *              which is nearly always: a failure they do not show yet has its own event. Once one has, the
+     *              steps are read again, since another event may have started one of them meanwhile.
      * @return whether anything changed, so the caller reads the steps again
      */
     private boolean recoverGroups(String processId, List<StepExecution> known) {
         if (!stepExecutionRepository.sharesInstances()
-                && groupRecoveryService.decide(processRepository.findById(processId).orElseThrow(), known).isEmpty()) {
+                && io.mateu.workflow.domain.services.StepGroups.failures(
+                        io.mateu.workflow.domain.services.StepExecutions.current(known)).isEmpty()) {
             return false;
         }
         boolean changed = false;
