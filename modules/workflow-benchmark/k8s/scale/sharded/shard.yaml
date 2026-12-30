@@ -164,6 +164,11 @@ spec:
             # so each shard is its own consumer group and receives EVERY message (not a partition split).
             - { name: SPRING_CLOUD_STREAM_BINDINGS_CONSUMEMESSAGESIN0_DESTINATION, value: "messages" }
             - { name: SPRING_CLOUD_STREAM_BINDINGS_CONSUMEMESSAGESIN0_GROUP, value: "orchestrator-messages-SHARD" }
+            # Groups per shard as well: Kafka rebalances a group as a whole, so with the default names a restart in
+            # one shard pauses the consumers of all of them.
+            - { name: SPRING_CLOUD_STREAM_BINDINGS_CONSUMEOUTBOXIN0_GROUP, value: "orchestrator-outbox-SHARD" }
+            - { name: SPRING_CLOUD_STREAM_BINDINGS_CONSUMEUPSTREAMIN0_GROUP, value: "orchestrator-upstream-SHARD" }
+            - { name: SPRING_CLOUD_STREAM_BINDINGS_CONSUMEWORKEREVENTIN0_GROUP, value: "orchestrator-builtin-workers-SHARD" }
             # --- per-shard producer bindings ---
             - { name: SPRING_CLOUD_STREAM_BINDINGS_UPSTREAM_DESTINATION, value: "upstream-SHARD" }
             - { name: SPRING_CLOUD_STREAM_BINDINGS_DOWNSTREAM_DESTINATION, value: "downstream-SHARD" }

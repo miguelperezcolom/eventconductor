@@ -1032,6 +1032,7 @@ never touches any of this. Design and deployment: `k8s/scale/sharded/README.md` 
 
 Each shard is the stock engine re-pointed by config: its own `DB_URL`, per-shard Kafka bindings
 (`upstream-<i>`/`downstream-<i>`/`outbox-<i>`/`dead-letter-<i>` via `spring.cloud.stream.bindings.*.destination`),
+**consumer groups of its own** (`spring.cloud.stream.bindings.*.group`, [why](/guides/sharding/#consumer-groups-one-set-per-shard)),
 and two shared topics — `messages`, consumed under a **per-shard consumer group** so every shard sees
 every message, and `process-index`, produced to by every shard and consumed by the projector under
 **one** group. See the sharded manifests for the full set of overrides.
