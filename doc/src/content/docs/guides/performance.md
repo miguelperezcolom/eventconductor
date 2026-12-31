@@ -302,9 +302,9 @@ flowchart TB
   end
 ```
 
-The only thing to decide is **which installation each process belongs to**: by country, by customer, by brand, by
-line of business. Take a criterion that comes with the request, and that does not change during the life of the
-process. Besides capacity, it contains failures: when one installation is down, the others carry on.
+The only thing to decide is **which installation each process goes to**, and whoever creates the process decides it: by
+country, by customer, by load or by any other criterion, and it can be a different one each time. What matters is to remember the choice:
+a creation that is retried, and the messages for that process, have to go to the same installation. Besides capacity, it contains failures: when one installation is down, the others carry on.
 
 What you give up is everything an installation knows about itself:
 
