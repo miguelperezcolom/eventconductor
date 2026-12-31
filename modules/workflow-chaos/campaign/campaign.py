@@ -32,6 +32,15 @@ REPO = os.path.dirname(os.path.dirname(MODULE))
 REPORTS = os.path.join(MODULE, "reports")
 MESSAGE_WAIT_S = 120  # the timeout of c-message's wait
 TERMINAL = {"COMPLETED", "ERROR", "COMPENSATED", "COMPENSATION_FAILED", "CANCELLED"}
+ROLLED_BACK = {"COMPENSATED", "COMPENSATION_FAILED"}
+
+
+def settled(rec, status):
+    """Whether the process has reached its end. A failed saga reads ERROR while its compensations run, so where a rollback
+    is expected ERROR is not the end yet: it is waited for, up to the drain's limit, and is a failure after it."""
+    return status in TERMINAL and not (status == "ERROR" and rec.get("expect") in ROLLED_BACK)
+
+
 # The engine's own "at work" set (StepExecutionStatus.keepsTheProcessInFlight, the purge's STEP_AT_WORK, the
 # stalled-process query), plus REVIEW_REQUIRED. CREATED is not in it on purpose: it is a step laid out ahead and
 # never dispatched (an END after a failure, a CHOICE branch not taken). Nothing counts it as in flight, and a retry
@@ -974,7 +983,7 @@ class Run:
             count = 0
             for r in some:
                 p = self.process(r)
-                if not p or p.get("status") not in TERMINAL:
+                if not p or not settled(r, p.get("status")):
                     count += 1
             return count
 

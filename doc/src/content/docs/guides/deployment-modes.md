@@ -81,6 +81,9 @@ public class MyApplication {
 
 No Kafka required. Requires a **supported database**. Good for **single-node deployments**, development with a real database, or demos with an in-memory H2 DB.
 
+**Do not use H2 in production.** It is there for development and demos. Under the chaos tests, H2 once damaged one of its own
+indexes (`Row not found when trying to delete from index`), and one process could not go on.
+
 A working example is available:
 - `testbench/workflow-embedded-db-headless` — embedded + JPA + H2, no HTTP server (pure background process)
 
