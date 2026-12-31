@@ -1177,7 +1177,7 @@ With a token of that issuer, each request to `/workflow/api/processes` needs its
 
 | Permission | Requests |
 |---|---|
-| `view` | `GET` of the list, of a process, of its steps and of its log |
+| `view` | `GET` of the list, of a process with its variables (the sensitive ones masked), of its steps and of its log |
 | `start` | `POST` to start a process |
 | `cancel`, `pause`, `resume`, `retry`, `restart` | `POST` of that operation |
 
