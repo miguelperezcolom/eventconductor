@@ -31,5 +31,17 @@ class SummarizeTest(unittest.TestCase):
         self.assertIn("embedded-postgres-s7", rows[0])
 
 
+class SettledTest(unittest.TestCase):
+
+    def test_a_failed_saga_is_not_over_until_it_is_rolled_back(self):
+        saga = {"expect": "COMPENSATED"}
+        self.assertFalse(campaign.settled(saga, "ERROR"))
+        self.assertTrue(campaign.settled(saga, "COMPENSATED"))
+        self.assertTrue(campaign.settled(saga, "COMPENSATION_FAILED"))
+        self.assertTrue(campaign.settled({"expect": "ERROR"}, "ERROR"))
+        self.assertTrue(campaign.settled({"expect": "COMPLETED"}, "ERROR"))  # wrong, and final: reconcile says so
+        self.assertFalse(campaign.settled(saga, "RUNNING"))
+
+
 if __name__ == "__main__":
     unittest.main()

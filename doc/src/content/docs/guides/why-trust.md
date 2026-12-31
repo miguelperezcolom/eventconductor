@@ -77,6 +77,7 @@ The curves, the method and the scripts are in [Performance](/guides/performance/
 - **More than 8 shards.** Beyond that there are calculations, not measurements.
 - **Very heavy traffic of external messages in a sharded fleet.** Every shard reads every message, so that part does not
   grow by adding shards.
+- **H2 in production.** It is for development and demos: see [Deployment modes](/guides/deployment-modes/).
 - **Losing a whole data centre.** That depends on how you replicate your database and Kafka, and we have not tested it.
 - **Your processes and your workers.** Test them with your own load before you depend on them:
   [Testing workflows](/guides/testing-workflows/) and [Tuning for throughput](/guides/tuning/).

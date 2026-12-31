@@ -90,7 +90,7 @@ Three modes, selected by configuration only, cover the whole spectrum with zero 
 | Mode | Infrastructure | Typical use | As a dedicated orchestration service |
 |---|---|---|---|
 | `embedded` + `memory` | None | Unit tests, demos, prototyping | Tests and demos only (state is lost on restart); workers over HTTP |
-| `embedded` + `jpa` | PostgreSQL / MariaDB / Oracle / H2 | Single-node production, local dev | Yes, without Kafka; workers over HTTP |
+| `embedded` + `jpa` | PostgreSQL / MariaDB / Oracle (H2 for local dev only) | Single-node production, local dev | Yes, without Kafka; workers over HTTP |
 | `kafka` + `jpa` | PostgreSQL + Kafka | Multi-pod distributed production | Yes, on one or more pods; workers over Kafka or HTTP |
 
 The `embedded` mode names the **transport, not where the engine lives**: the engine passes its events along in-process instead of through Kafka, and hands tasks to workers in its own JVM unless their topic is served over HTTP. A dedicated orchestration service can run in `embedded` mode, and an engine inside a business service can run in `kafka` mode.
