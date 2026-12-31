@@ -117,6 +117,12 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
         </dependency>
+        <!-- Permissions of Modux Access: on only when workflow.modux-access.installation is configured. -->
+        <dependency>
+            <groupId>io.mateu.modux</groupId>
+            <artifactId>modux-permissions</artifactId>
+            <version>0.1.0</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>

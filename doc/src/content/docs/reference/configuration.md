@@ -1160,6 +1160,31 @@ The standalone apps protect their HTTP endpoints (UI, REST, actuator) with basic
 | `eventconductor.security.users.<name>.roles` | — | — | That user's roles, e.g. `eventconductor-deployer` for `workflow.deployment.required-roles` |
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` / `.jwk-set-uri` | — | — | Set either and the orchestrator app also accepts OAuth2 bearer tokens (JWT): scopes from `scope`/`scp`, roles from `workflow.security.claims.roles` |
 
+### People and permissions from Modux Access
+
+The orchestrator image can take the permissions of people from [Modux Access](https://github.com/miguelperezcolom/modux-access),
+each one granted for one installation, `ec:bookings`, or for all, `*`. It is what the
+[console of several installations](https://github.com/miguelperezcolom/eventconductor-console) needs.
+
+| Property | Env variable | Default | Description |
+|---|---|---|---|
+| `workflow.modux-access.installation` | `WORKFLOW_MODUXACCESS_INSTALLATION` | — | The name of this installation in the grants: lower-case letters, digits, `-` and `_`. Setting it turns this on. All the shards of an installation have the same one |
+| `workflow.modux-access.jwk-set-uri` | `WORKFLOW_MODUXACCESS_JWKSETURI` | — | The public keys of the gateway: `https://<gateway>/.well-known/permissions/jwks.json` |
+| `workflow.modux-access.issuer` | `WORKFLOW_MODUXACCESS_ISSUER` | — | The issuer of the gateway's tokens |
+| `workflow.modux-access.audience` | `WORKFLOW_MODUXACCESS_AUDIENCE` | `eventconductor` | The audience of the gateway's route to this installation or to the console |
+
+With a token of that issuer, each request to `/workflow/api/processes` needs its permission of the context `processes`:
+
+| Permission | Requests |
+|---|---|
+| `view` | `GET` of the list, of a process with its variables (the sensitive ones masked), of its steps and of its log |
+| `start` | `POST` to start a process |
+| `cancel`, `pause`, `resume`, `retry`, `restart` | `POST` of that operation |
+
+Everything else is refused to those tokens, the web console included. The other ways in stay as they are: HTTP Basic, API keys
+and the tokens of your identity provider. The tokens carry no roles, so a definition that requires roles refuses them. Leave
+`workflow.message-api.api-key` unset: with it, the API asks for the key as well, which the console does not send.
+
 ## Docker / environment variables
 
 The standalone images are fully configured via environment variables. All variables have defaults so only values that differ from the defaults need to be set. Note that `apps/docker-compose.yml` overrides several of them (it sets `SERVER_PORT=8080` inside each container and the compose Postgres credentials `workflow`/`secret`).
