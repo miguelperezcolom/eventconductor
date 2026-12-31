@@ -1,6 +1,7 @@
 # One console for several installations
 
-Status: **agreed design, not built yet** (December 2026).
+Status: **first version built** (December 2026), in a repository of its own:
+[eventconductor-console](https://github.com/miguelperezcolom/eventconductor-console), with a demo of two installations, one of them sharded.
 
 ## The need
 
@@ -58,11 +59,19 @@ process and not one per transition: see the measured load of the index in the pe
 Search by business key, definition, status, dates and search attributes; the detail of a process; cancel, pause, resume,
 retry and restart, one process at a time. A separate, optional application.
 
-Later: bulk operations across installations, and a page with the health of each one.
+A page says how up to date the list is, installation by installation.
+
+Two things building it settled:
+
+- **With shards, it asks the shard.** The engine routes a command to the shard that owns the process, but its steps and its log are only in
+  that shard. The row says which one it is, so the console is given the address of each shard.
+- **Without shards, it reads the `outbox` topic**, where the engine already publishes these changes with
+  `workflow.projection.enabled=true`, and leaves out the other events.
+
+Later: bulk operations across installations.
 
 ## Open questions
 
 - Loading the processes that existed before the console: can the projector's backfill be reused with an installation id?
-- Who may *see* what. The list is answered by the console, so visibility between areas has to be enforced there too.
 - Do the search attributes of some definitions hold personal data that must not leave its installation (or its country)?
 - Retention: when rows of finished processes leave the console database.
