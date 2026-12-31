@@ -69,8 +69,17 @@ public final class FleetIndexReconciler {
         checks.add(check("R8b", "fleet index agrees with the shards on status", statusDisagreements));
         // Strictly greater is the failure: fewer processes than placements just means a claimed key
         // whose creation has not landed yet, which is not a duplicate.
-        checks.add(check("R8c", "one shard per business key (processes <= placements)",
-                Math.max(0, presentTotal - placements)));
+        if (placements > 0) {
+            checks.add(check("R8c", "one shard per business key (processes <= placements)",
+                    Math.max(0, presentTotal - placements)));
+        } else {
+            // The driver publishes straight to each shard's topic, so nothing went through the
+            // router and nothing was claimed. The invariant is then read from the index, which R8a
+            // and R8b have just compared with the shards' own tables.
+            checks.add(check("R8c", "no business key on two shards (no claims: load bypassed the router)",
+                    count(fleet, "SELECT count(*) FROM (SELECT business_key FROM process_index "
+                            + "WHERE business_key LIKE ? GROUP BY business_key HAVING count(*) > 1) x", like)));
+        }
 
         var pass = checks.stream().allMatch(Check::pass);
         Map<String, Object> facts = new LinkedHashMap<>();

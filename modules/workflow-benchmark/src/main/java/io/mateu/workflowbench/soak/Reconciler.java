@@ -107,7 +107,12 @@ public final class Reconciler {
         checks.add(check("R4", "exactly-once: no (process, step) executed twice",
                 count(jdbc, RUN_CTE + "SELECT count(*) FROM (SELECT se.process_id, se.step_id "
                         + "FROM step_execution_entity se JOIN run ON run.id = se.process_id "
-                        + "GROUP BY se.process_id, se.step_id HAVING count(*) > 1) x", like, like)));
+                        // A compensation is a group row plus one row per unit of work: only the
+                        // units are sent to a worker, so the row that has children is not a run.
+                        + "WHERE NOT EXISTS (SELECT 1 FROM step_execution_entity unit "
+                        + "WHERE unit.process_id = se.process_id AND unit.parent_execution_id = se.id) "
+                        + "GROUP BY se.process_id, se.step_id, se.parent_execution_id, se.item_index "
+                        + "HAVING count(*) > 1) x", like, like)));
 
         // Outbox is not business-key scoped; after a drained run the whole outbox must be Sent.
         checks.add(check("R5a", "outbox fully relayed (nothing left un-Sent)",

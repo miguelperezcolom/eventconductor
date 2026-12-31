@@ -1,0 +1,20 @@
+Starting benchmark: role=verify pods=2 processes=2000 worker.think-ms=0 worker.concurrency=16 consumer.concurrency=3 outbox.poll-ms=20 outbox.batch-size=100 pool-size=20 rate=100/s jdbc=jdbc:postgresql://pg-{shard}:5432/eventconductor kafka=localhost:59092
+PASS — reliability verdict for prefix 's8-h996'
+  shards=8
+  acked=597600
+  present=597600
+  indexed=597600
+  placements=0
+  [ok]   R1 — conservation: acked == processes present
+  [ok]   R2 — every run process (and child) reached a terminal status
+  [ok]   R3a — no live step after drain
+  [ok]   R3b — no deadline-less live ACTION/RULE step (silent-stall trap)
+  [ok]   R4 — exactly-once: no (process, step) executed twice
+  [ok]   R5a — outbox fully relayed (nothing left un-Sent)
+  [ok]   R5b — no poisoned outbox rows (status='Error')
+  [ok]   R7 — saga outcomes match injected intent (ok/comp/compfail)
+  [ok]   R8a — fleet index complete (per shard, indexed == present)
+  [ok]   R8b — fleet index agrees with the shards on status
+  [ok]   R8c — no business key on two shards (no claims: load bypassed the router)
+
+verdict-json {"prefix":"s8-h996","pass":true,"checks":[{"id":"R1","description":"conservation: acked == processes present","violations":0,"pass":true},{"id":"R2","description":"every run process (and child) reached a terminal status","violations":0,"pass":true},{"id":"R3a","description":"no live step after drain","violations":0,"pass":true},{"id":"R3b","description":"no deadline-less live ACTION/RULE step (silent-stall trap)","violations":0,"pass":true},{"id":"R4","description":"exactly-once: no (process, step) executed twice","violations":0,"pass":true},{"id":"R5a","description":"outbox fully relayed (nothing left un-Sent)","violations":0,"pass":true},{"id":"R5b","description":"no poisoned outbox rows (status='Error')","violations":0,"pass":true},{"id":"R7","description":"saga outcomes match injected intent (ok/comp/compfail)","violations":0,"pass":true},{"id":"R8a","description":"fleet index complete (per shard, indexed == present)","violations":0,"pass":true},{"id":"R8b","description":"fleet index agrees with the shards on status","violations":0,"pass":true},{"id":"R8c","description":"no business key on two shards (no claims: load bypassed the router)","violations":0,"pass":true}],"facts":{"shards":8,"acked":597600,"present":597600,"indexed":597600,"placements":0}}

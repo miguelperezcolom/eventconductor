@@ -1,0 +1,10 @@
+key*
+known_hosts
+servers.*
+ready.txt
+env-*
+res/
+remoto-logs/
+.a-*
+.b-*
+.err-*
