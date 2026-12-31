@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The orchestrator image can check the permissions of Modux Access, each for its own installation.** Set
+  `workflow.modux-access.installation`, `.jwk-set-uri` and `.issuer`, and it serves the console of several installations without
+  an application of your own. See [the configuration reference](https://eventconductor.mateu.io/reference/configuration/#people-and-permissions-from-modux-access).
+
 ## [2.63.1] - 2026-12-30
 
 ### Upgrade notes
