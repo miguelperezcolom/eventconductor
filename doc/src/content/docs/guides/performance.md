@@ -337,7 +337,8 @@ flowchart LR
 ```
 
 That database is not a new ceiling for the engines: it is not on their path. If it is behind or down, processes
-go on running and only the list is late. The full design is in
+go on running and only the list is late. A first version is in
+[eventconductor-console](https://github.com/miguelperezcolom/eventconductor-console), and the design in
 [`doc/design/fleet-console.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/doc/design/fleet-console.md).
 
 ### A worked example
