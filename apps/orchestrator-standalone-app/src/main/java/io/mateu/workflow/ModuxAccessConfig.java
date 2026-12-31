@@ -66,7 +66,6 @@ public class ModuxAccessConfig {
                 who -> who instanceof JwtAuthenticationToken jwt ? grants(jwt.getToken()) : Optional.empty());
         return http
                 .securityMatcher(request -> issuedBy(issuer, request))
-                .csrf(csrf -> csrf.disable()) // the credential is the token in the header: a browser never adds it by itself
                 .sessionManagement(sessions -> sessions.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 // no roles: a grant is a permission in an installation, and a role would hold in all of them
                 .oauth2ResourceServer(server -> server.jwt(jwt -> jwt.decoder(decoder)
