@@ -43,5 +43,37 @@ class SettledTest(unittest.TestCase):
         self.assertFalse(campaign.settled(saga, "RUNNING"))
 
 
+class FetchImagesTest(unittest.TestCase):
+
+    def fetch(self, pulls):
+        """Runs it with a file of three services; pulls: what each download does, in order."""
+        pulls, asked = list(pulls), []
+
+        def sh(*args, **kw):
+            if args[1] == "image":
+                return "abc\n" if args[-1] == "here:1" else ""
+            asked.append(args[-1])
+            if pulls.pop(0) == "cut":
+                raise RuntimeError("short read: unexpected EOF")
+            return ""
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(campaign, "sh", sh), \
+                mock.patch.object(campaign.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+            path = os.path.join(folder, "compose.json")
+            with open(path, "w") as f:
+                json.dump({"services": {"a": {"image": "here:1"}, "b": {"image": "ours:local"}, "c": {"image": "far:1"}}}, f)
+            try:
+                campaign.fetch_images(path)
+            except RuntimeError:
+                asked.append("gave up")
+        return asked
+
+    def test_a_cut_download_is_tried_again_and_only_what_is_missing_is_downloaded(self):
+        self.assertEqual(["far:1", "far:1"], self.fetch(["cut", "ok"]))
+
+    def test_a_download_that_never_works_is_said(self):
+        self.assertEqual(["far:1"] * 4 + ["gave up"], self.fetch(["cut"] * 4))
+
+
 if __name__ == "__main__":
     unittest.main()
