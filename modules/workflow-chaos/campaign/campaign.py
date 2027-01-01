@@ -313,6 +313,25 @@ def sh(*args, check=True, quiet=True, timeout=600):
     return r.stdout
 
 
+def fetch_images(file, attempts=4, pause=15):
+    """Downloads what the cell needs and this machine does not have. A download that is cut is tried again: it says nothing
+    about the engine. The images built from this checkout (:local) are never downloaded."""
+    with open(file) as f:
+        images = sorted({s["image"] for s in json.load(f)["services"].values() if not s["image"].endswith(":local")})
+    for image in images:
+        for attempt in range(1, attempts + 1):
+            try:
+                if sh("docker", "image", "ls", "-q", image).strip():
+                    break
+                sh("docker", "pull", "-q", image)
+                break
+            except (RuntimeError, subprocess.TimeoutExpired) as e:
+                if attempt == attempts:
+                    raise
+                print(f"download of {image} failed, attempt {attempt} of {attempts}: {str(e)[-200:]}", flush=True)
+                time.sleep(pause * attempt)
+
+
 class Stack:
     def __init__(self, cell, spec, soak=False):
         self.cell, self.spec = cell, spec
@@ -336,6 +355,7 @@ class Stack:
             infra += ["kafka1", "kafka2", "kafka3"]
         if self.spec.get("secure"):
             infra += ["keycloak"]
+        fetch_images(self.file)
         self.compose("up", "-d", "--wait", *infra, timeout=900)
         self.proxies()
         if self.spec.get("secure"):
