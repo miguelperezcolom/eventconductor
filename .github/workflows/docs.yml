@@ -1,18 +1,13 @@
-# Builds the documentation site (doc/, Astro + Starlight) and publishes it to Netlify.
+# Builds the documentation site (doc/, Astro + Starlight) and publishes it to GitHub Pages
+# (https://eventconductor.mateu.io: the custom domain is set in the repository's Pages settings).
 #
 # - On every pull request that touches doc/: build it, so a broken page fails the PR.
-# - On main and on every engine release: build and deploy to Netlify (production).
+# - On main, when doc/ changes, and on demand: build and publish.
 #
-# Why this exists: the docs site is hosted on Netlify with auto-publishing locked, so the deploys
-# Netlify builds for main are never published and the site fell behind the released engine (as of
-# 2026-10-17 it still lacked the HTTP Calls guide from September). Deploying from here makes the
-# published site a function of main and of the releases again, independent of the Netlify UI —
-# the same arrangement mateu uses (mateu/.github/workflows/docs.yml).
+# A release publishes nothing of its own: what it documents is already on main.
 #
-# Required repository secrets for the deploy step (PR builds need none):
-#   NETLIFY_AUTH_TOKEN  personal access token of the Netlify account that owns the site
-#   NETLIFY_SITE_ID     the site's API id (Site configuration → General → Site details)
-# Without them the deploy step is skipped with a notice, never failed.
+# The site was on Netlify until January 2027, where each production deploy is paid. A run by hand with
+# `netlify` ticked still publishes there, in case the domain has to go back to it.
 name: Docs
 
 on:
@@ -25,22 +20,23 @@ on:
     paths:
       - 'doc/**'
       - '.github/workflows/docs.yml'
-  release:
-    types: [published]
   workflow_dispatch:
+    inputs:
+      netlify:
+        description: 'Publish to Netlify too (the previous host; each deploy is paid)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its previous run; runs on main and releases are never cancelled.
+# A new push to a pull request cancels its previous run; runs on main are never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
-    # Engine releases only (tag v*): the IDE plugins are released from this repository as plugins-v*.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     timeout-minutes: 30
     runs-on: ${{ vars.SELF_HOSTED == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     defaults:
@@ -52,7 +48,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # The version doc/netlify.toml pins for the Netlify builds.
+          # The version doc/netlify.toml pins for the Netlify previews.
           node-version: 22
           cache: npm
           cache-dependency-path: doc/package-lock.json
@@ -60,8 +56,13 @@ jobs:
         run: npm ci
       - name: Build
         run: npm run build
-      - name: Deploy to Netlify (production)
-        if: github.event_name != 'pull_request'
+      - name: Package for GitHub Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: doc/dist
+      - name: Deploy to Netlify (by hand)
+        if: inputs.netlify
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
@@ -75,3 +76,18 @@ jobs:
           "$RUNNER_TEMP/netlify/node_modules/.bin/netlify" deploy --dir=dist --prod --no-build \
             --site "$NETLIFY_SITE_ID" --auth "$NETLIFY_AUTH_TOKEN" \
             --message "${GITHUB_SHA::9} ${GITHUB_EVENT_NAME}"
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

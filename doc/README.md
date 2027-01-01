@@ -1,10 +1,9 @@
 # EventConductor documentation site
 
 The EventConductor docs site, built with [Astro Starlight](https://starlight.astro.build)
-and deployed to Netlify. Production is published by `.github/workflows/docs.yml` — on every push
-to `main` that touches `doc/`, on every engine release and on demand — with `netlify deploy --prod`
-(secrets `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID`); the Netlify GitHub integration only builds
-the deploy previews of pull requests. `netlify.toml` pins the Node version those previews use.
+and published on GitHub Pages by `.github/workflows/docs.yml`: on every push to `main` that
+touches `doc/`, and on demand. The custom domain (`eventconductor.mateu.io`) is set in the
+repository's Pages settings; its DNS record is in Netlify DNS, with the rest of `mateu.io`.
 
 ## Content
 
