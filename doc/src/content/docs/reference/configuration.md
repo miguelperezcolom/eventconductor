@@ -1164,7 +1164,7 @@ The standalone apps protect their HTTP endpoints (UI, REST, actuator) with basic
 
 The orchestrator image can take the permissions of people from [Modux Access](https://github.com/miguelperezcolom/modux-access),
 each one granted for one installation, `ec:bookings`, or for all, `*`. It is what the
-[console of several installations](https://github.com/miguelperezcolom/eventconductor-console) needs.
+[common console of several installations](/guides/common-console/) needs.
 
 | Property | Env variable | Default | Description |
 |---|---|---|---|

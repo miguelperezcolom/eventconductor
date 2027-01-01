@@ -313,33 +313,18 @@ What you give up is everything an installation knows about itself:
 - **Locks and [flow control](/guides/flow-control/)** hold inside one installation.
 - **Messages and child processes** do not cross. To start or wake something in another installation, call
   [its API](/reference/processes-rest-api/) or publish to its topics.
-- **The listing.** Each console shows its own processes.
+- **The listing.** The console of each installation shows its own processes; the [common console](/guides/common-console/) shows those of all.
 - **Upgrades** are done one installation at a time, which is also an advantage: you can try a version on one of them first.
 
 ### Operating them as one
 
-:::note[Planned, not available yet]
-Today each installation has its own console. What follows is the design we have agreed for a common one.
-:::
-
-The console of several installations is the same idea as the [process index](/guides/process-index/), one level up: a
-database of its own, projected from the events of every installation, answers **searches and listings**; the
-**detail and the operations** (cancel, pause, retry…) go to the installation that owns the process.
-
-```mermaid
-flowchart LR
-  A[EC one] -->|status events| P[Projector]
-  B[EC two, sharded] -->|status events| P
-  C[EC three] -->|status events| P
-  P --> D[(Console database)]
-  D --> U[Search and list]
-  U -->|detail and operations| R[The EC that owns the process]
-```
+The [common console](/guides/common-console/) searches and operates the processes of all of them, with shards or
+without. It is the same idea as the [process index](/guides/process-index/), one level up: a database of its own, filled from
+the events of every installation, answers the searches; the detail and the operations go to the installation that owns
+the process.
 
 That database is not a new ceiling for the engines: it is not on their path. If it is behind or down, processes
-go on running and only the list is late. A first version is in
-[eventconductor-console](https://github.com/miguelperezcolom/eventconductor-console), and the design in
-[`doc/design/fleet-console.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/doc/design/fleet-console.md).
+go on running and only the list is late.
 
 ### A worked example
 

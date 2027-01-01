@@ -1,7 +1,8 @@
 # One console for several installations
 
-Status: **first version built** (December 2026), in a repository of its own:
-[eventconductor-console](https://github.com/miguelperezcolom/eventconductor-console), with a demo of two installations, one of them sharded.
+Status: **released** (0.1.0, December 2026), in a repository of its own:
+[eventconductor-console](https://github.com/miguelperezcolom/eventconductor-console). How to use it: the guide
+[One console for several installations](../src/content/docs/guides/common-console.md). This note keeps why it is as it is.
 
 ## The need
 
@@ -68,10 +69,17 @@ Two things building it settled:
 - **Without shards, it reads the `outbox` topic**, where the engine already publishes these changes with
   `workflow.projection.enabled=true`, and leaves out the other events.
 
-Later: bulk operations across installations.
+Version 0.1.0 adds to that:
+
+- **Several at once**, up to 200 selected processes. Each one is an operation of its own in its installation, with its own answer and its own
+  line in the history; the ones that do not fit in the life of the person's token are not sent, and it says so.
+- **Permissions per installation**, from Modux Access: the scope is `ec:<name>` or `*`. The orchestrator image checks them from 2.64.0.
+- **Retention**, optional: completed, cancelled and compensated processes leave the list after the time chosen; the ones in error stay.
+  The history of operations is kept.
 
 ## Open questions
 
-- Loading the processes that existed before the console: can the projector's backfill be reused with an installation id?
-- Do the search attributes of some definitions hold personal data that must not leave its installation (or its country)?
-- Retention: when rows of finished processes leave the console database.
+- Processes that ended before the console existed and are no longer in the topic: can the projector's backfill be reused with an installation id?
+- Operating everything a search finds, and not only what is selected.
+
+Whether the search attributes of a definition may leave its installation is for whoever declares them to decide; the guide says that they travel.

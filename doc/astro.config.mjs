@@ -147,6 +147,7 @@ export default defineConfig({
 						{ label: 'Namespaces', slug: 'guides/namespaces' },
 						{ label: 'Process Index (CQRS Read Model)', slug: 'guides/process-index' },
 						{ label: 'Sharding', slug: 'guides/sharding' },
+						{ label: 'One Console for Several Installations', slug: 'guides/common-console' },
 						{ label: 'Event Storming', slug: 'guides/event-storming' },
 					],
 				},
